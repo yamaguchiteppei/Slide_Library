@@ -4,10 +4,10 @@
 
 | 単位 | 主な項目 | 説明 |
 | --- | --- | --- |
-| 資料 `Document` | `id`, `title`, `authors[]`, `fileName`, `format`, `folderPath[]`。Drive取り込みでは内部保存: `origin`。追加予定: `category`, `presentationYear` | 元ファイルと全ページに共通する情報 |
-| ページ `Page` | `id`, `documentId`, `pageNumber`, `heading`, `summary`, `tags[]`, `previewUrl`, `slideRoleCandidate`。確定値の登録・編集は追加予定: `slideRole` | 検索結果・詳細表示の単位。API応答では `document` に資料情報も含める |
+| 資料 `Document` | `id`, `title`, `titleConfirmed`, `authors[]`, `category`, `presentationYear`, `fileName`, `format`, `folderPath[]`, `origin` | 元ファイルと全ページに共通する情報 |
+| ページ `Page` | `id`, `documentId`, `pageNumber`, `heading`, `summary`, `tags[]`, `previewUrl`, `slideRole`, `slideRoleCandidate` | 検索結果・詳細表示の単位。API応答では `document` に資料情報も含める |
 
-`Document.id` は登録したPDF/PPTXの資料全体のID、`Page.id` は1ページのIDとする。どちらもファイル名やページ番号から作らない安定した識別子とする。`Page.documentId` で資料全体に紐づけ、`pageNumber` はその資料内で1始まりとする。`format` は `pdf` または `pptx`。著者が不明なら空配列、見出し・概要が不明なら空文字列を使う。著者は資料に、内容を表すタグはページに付ける。ページの主な役割は追加予定の `slideRole` で扱う。著者フィルタは `authors[]` 内の名前との完全一致で資料に属するページを絞り込む。
+`Document.id` は登録したPDF/PPTXの資料全体のID、`Page.id` は1ページのIDとする。どちらもファイル名やページ番号から作らない安定した識別子とする。`Page.documentId` で資料全体に紐づけ、`pageNumber` はその資料内で1始まりとする。`format` は `pdf` または `pptx`。著者が不明なら空配列、見出し・概要が不明なら空文字列を使う。著者は資料に、内容を表すタグはページに付ける。ページの主な役割は `slideRole` で扱う。著者フィルタは `authors[]` 内の名前との完全一致で資料に属するページを絞り込む。
 
 画面では既存APIの `authors[]` をスライド資料の「作成者」と表示する。論文読み会で紹介する論文の著者とは分ける。表紙の `coverHeading` はPDFの先頭ページで最も大きい文字ブロックから抽出した候補で、ページごとの `heading` と区別する。抽出できない場合は `null` とし、画面は資料の `title` に戻す。文字サイズによる推定なので、将来は確認・修正可能な資料タイトルと抽出候補を分けて管理する。`authors[]` が空のときは表紙の「発表者」「作成者」表記、次にファイル名の括弧から `creatorCandidate` を得て「作成者候補」と表示する。推定候補を確認済みの `authors[]` へ自動的に書き込まない。
 
@@ -42,31 +42,92 @@ Embeddingは検索の内部処理に用い、生ベクトルは通常の検索�
 
 全文の保存前に登録された資料は、API起動時に元ファイルから全文だけを再抽出する。ページID・タグ・見出し・プレビューは変更しない。1資料ずつ処理し、中断や失敗があれば次回の起動時に残りを再試行する。元ファイルがない資料は全文検索の対象外となる。
 
-## 検索用メタデータ（追加予定・Issue #39）
+## 検索用メタデータ（採用仕様・Issue #39、実装は #43・#44）
 
 | 項目 | 所属 | 値 | 扱い |
 | --- | --- | --- | --- |
 | `category` | 資料 | `paper_reading`, `research_presentation`, `other`, `null` | 資料区分。学会名などの固有名は元フォルダで示す |
-| `presentationYear` | 資料 | 4桁の西暦年、または `null` | 発表年。Driveへの登録日・更新日とは別 |
-| `slideRole` | ページ | `title`, `overview`, `background`, `related_work`, `objective`, `method`, `experiment`, `result`, `conclusion`, `other`, `null` | 確認済みの主な役割。複数の話題は既存のタグで補う |
+| `presentationYear` | 資料 | 1900〜2100の西暦年、または `null` | 発表年。Driveへの登録日・更新日とは別 |
+| `slideRole` | ページ | `title`, `overview`, `background`, `related_work`, `objective`, `method`, `experiment`, `result`, `conclusion`, `other`, `null` | 確認済みの主な役割。複数の話題はタグで補う |
+| `slideRoleCandidate` | ページ | 同上（`other` は出さない） | 見出しからの推定。保存せず応答時に算出し、`slideRole` があれば `null` |
 
-`null` は未設定・不明を表し、`other` は確認したが選択肢に当てはまらない場合に使う。既存資料には読み込み時の既定値として `null` を適用し、カテゴリや役割をフォルダ名・見出しだけから確定しない。検索では指定値に完全一致させ、条件を指定しなければ未設定の資料・ページも含める。未設定値はフィルタ候補に出さない。区分と役割の候補はBackendとFrontendで同じ定義を使い、追加時にデータとUIを同時に更新する。
+`null` は未設定・不明を表し、`other` は確認したが選択肢に当てはまらない場合に使う。既存資料には読み込み時の既定値として `null` を適用する。データの書き換えは行わない。区分や役割をフォルダ名・見出しだけから確定しない。
 
-画面では `paper_reading` を「論文読み会」、`research_presentation` を「研究発表」と表示する。`slideRole` もコード値とは別に日本語の表示名を持たせる。
+検索では指定値に完全一致させ、条件を指定しなければ未設定の資料・ページも含める。未設定値は絞り込みの候補に出さない。役割の確認が進むまで `slideRole` だけでは結果が得られないため、利用者が明示した場合に限り `slideRoleCandidate` も検索対象に含められるようにする。その場合も、応答と画面では確定値と候補を区別する。
 
-タイトル・著者・区分・発表年は資料の属性、スライドの役割・タグはページの属性とする。著者はDriveの所有者やアップロード者から推測しない。ファイル名やタイトルページから候補を得る場合も、利用者が確認・修正できるようにする。AI解析を追加する際は、推定した項目ごとに由来（入力・ファイル抽出・Drive・モデル）と確認状態を保存し、モデル名と版も記録する。推定値を人間が確認した値と区別する。
+画面の表示名は、区分が「論文読み会」「研究発表」「その他」、役割が「表紙」「概要」「背景」「関連研究」「目的」「提案手法」「実験」「結果」「まとめ」「その他」とする。区分と役割の値はBackendとFrontendで同じ定義を使い、追加時は両方を同時に更新する。
 
-見出しに「背景」「概要」「実験結果」「提案手法」などが明示されていれば、`slideRole` の候補を作れる。ただしキーワード一致を確定値として保存せず、人が訂正できるようにする。`tags[]` は話題や図の特徴など複数付けたい自由な語に使い、役割の自動判定結果を無条件でタグへ複製しない。抽出文字が乏しいページの見出し・概要は、後続のOCRやLLM解析で補う。Embeddingは類似検索に用い、見出しの文章自体を生成するものとして扱わない。
+元フォルダによる絞り込みは `folderPath` の階層の前方一致で行い、末端が同じ名前のフォルダは親階層で区別する。名前に `/` を含むフォルダと、同じ親の下にある同名フォルダは区別できない。必要になった段階で、保存済みの `origin.driveFolders` のIDを使う検索を追加する。
 
-現在はページ見出しの先頭語から明示的に判定できる役割を `slideRoleCandidate` としてAPI応答時に算出する。判定できないページは `null` とし、保存済みのタグや確定値 `slideRole` は変更しない。画面では候補を破線のバッジで表示する。候補の修正・確定、役割での検索は後続のAPIで扱う。
+資料メタデータの正本は `Document` とする。`pages.json` 内の `Page.document` は保存時点の写しなので、ページ応答と検索では常に最新の `Document` から資料情報を組み立てる。
 
-資料メタデータの正本は `Document` とする。現行の `pages.json` に含まれる `Page.document` は保存時点の写しなので、更新APIの追加時にページ応答と検索は最新の `Document` から資料情報を組み立てる。これにより、タイトル・著者などを訂正した後も各ページに古い値が残らない。
+## 確定値と推定値の区別（採用仕様・Issue #55）
+
+情報を次の3種類に分け、推定値を確定値の項目へ自動で書き込まない。
+
+| 種類 | 該当する項目 | 訂正 |
+| --- | --- | --- |
+| 出典情報（ファイルや取込元から確定） | `format`, `fileName`, `pageNumber`, 元フォルダ, `origin`, 元ファイル | 利用者は編集しない |
+| 確認値（利用者が入力・確認） | `title`, `authors[]`, `category`, `presentationYear`, `slideRole`, `tags[]` | 訂正APIで編集する |
+| 推定値（抽出・規則・モデル） | `coverHeading`, `creatorCandidate`, `slideRoleCandidate`、今後の日付候補・解析項目 | 利用者が確認値として採用する |
+
+### タイトルと表紙見出し
+
+`title` は資料の表示タイトルで、一覧・検索・訂正の対象とする。Drive取り込みではファイル名から仮に設定する。`coverHeading` は表紙で最も大きい文字から抽出した候補で、`title` を上書きしない。利用者が `title` を訂正した資料は `titleConfirmed: true` とし、詳細画面は `title` を主見出しにする。未確認の資料では従来どおり `coverHeading` を主見出しにできるが、登録タイトルを併記する。
+
+### 作成者と論文著者
+
+`authors[]` はスライドの作成者・発表者を表し、画面では「作成者」と表示する。論文読み会で紹介する論文の著者は、追加予定の `paperAuthors[]` に分け、`authors[]` へ入れない。表紙の「発表者」「作成者」表記やファイル名の括弧から得た名前は `creatorCandidate` とし、由来を `creatorCandidateSource` に持つ。利用者が `authors[]` を登録すると候補は表示しない。
+
+### 日付
+
+| 項目 | 意味 | 状態 |
+| --- | --- | --- |
+| `presentationYear` | 発表年。利用者の確認値 | #43で実装 |
+| `dateCandidates[]` | `{ value, source }`。`source` は `filename` / `cover`。ファイル名の `YYYYMMDD` など | 追加予定 |
+| `registeredAt` | ライブラリへの登録日時 | 追加予定 |
+| `origin.driveModifiedTime` | Drive上の更新日時 | 追加予定 |
+
+4つは別の情報として扱い、互いに代用しない。登録画面ではファイル名の日付から発表年の候補を示し、利用者が選んだ場合だけ `presentationYear` に入れる。
+
+### 役割とタグ
+
+`slideRole` は発表の中でのページの役割を1つだけ持つ。`tags[]` はLLM、マルチモーダル、テキスト平易化などの話題を自由に複数付ける。役割の推定結果をタグへ複製しない。
+
+### 今後の解析項目
+
+難易度、説明パターン、図の種類などのモデルによる解析は、基本情報と別の派生データとし、項目ごとに次の情報を記録する。
+
+| 列 | 内容 |
+| --- | --- |
+| `page_id`, `field`, `value` | 対象ページ、項目名、推定した値 |
+| `source` | `rule` / `model` |
+| `model_name`, `model_version` | 使用したモデルと版。規則の場合は規則の版 |
+| `inferred_at`, `confidence` | 推定日時、確信度（得られない場合は `null`） |
+| `review_status` | `unreviewed` / `accepted` / `rejected` |
+| `reviewed_at` | 人が確認した日時 |
+
+### 表示ルール
+
+- 推定値には「候補」「推定」と付けるか、破線のバッジで示す。塗りつぶしのバッジは確認値だけに使う。
+- 確認値があるときは、同じ項目の推定値を表示しない。
+- 未設定の値は「未設定」または非表示とし、`other`（その他）と区別する。
+- 絞り込みに推定値を含める場合は、含めていることを画面に示す。
+
+### SQLiteへの移行
+
+基本情報は当面JSONを正本とする。移行時は次の順で行い、`Document.id` と `Page.id` を引き継ぐ。
+
+1. 基本テーブル `documents`, `pages`, `page_tags`, `document_authors`, `document_origins` を作る。推定値は基本テーブルに混ぜず、`document_candidates` に置く。
+2. APIの停止中に `documents.json`・`pages.json` を1つのトランザクションで取り込み、件数とIDの一致を確認する。JSONは控えとして残す。
+3. 読み書きをSQLiteへ切り替える。スキーマの版は `PRAGMA user_version` で管理し、起動時に不足分の変更を順に適用する。
+4. 解析項目（`page_analyses`）とEmbedding（`page_embeddings`）は、`page_id` とモデル名・版をキーとする別テーブルとして後から追加する。`page_texts` は同じ考え方で先に導入した派生データである。
 
 ## Drive由来の資料（一括取り込み・実装済み）
 
 Driveで選択したフォルダ配下のPDF・PPTXはライブラリへコピーし、既存の処理でページ画像・検索データを生成する。`format` と元ファイル取得APIは取り込んだファイルの形式に従う。別のPDFとPPTXを自動で対応付けない。
 
-Drive資料には内部メタデータとして `origin: {"kind":"google_drive","driveFileId":"...","driveVersion":"...","driveFolders":[{"id":"...","name":"研究室"}]}` を保存する。`driveFolders` は許可ルートから親フォルダまでを順に並べ、`folderPath[]` には同じ階層の名前を保存する。許可ルートまでの階層を確認できない資料は拒否する。出典の `origin` は現在のページ応答には含めない。従来の手動アップロードと既存資料は `origin` を持たない。
+Drive資料には内部メタデータとして `origin: {"kind":"google_drive","driveFileId":"...","driveVersion":"...","driveFolders":[{"id":"...","name":"研究室"}]}` を保存する。`driveFolders` は許可ルートから親フォルダまでを順に並べ、`folderPath[]` には同じ階層の名前を保存する。許可ルートまでの階層を確認できない資料は拒否する。応答には登録経路の `origin.kind` だけを含め、DriveのIDや版は含めない。従来の手動アップロードと既存資料は `origin` を持たない。
 
 ジョブ開始操作の再送は `requestId` で同じジョブを返す。DriveファイルIDの確認と資料登録は同じメタデータロック内で行い、既存資料が `pending` / `ready` なら重複を作らない。`failed` の資料は同じ資料IDで元ファイルを置き換えて再試行する。新規資料は起動時と定期的に取得し、既存資料の内容更新・削除の同期は未実装。Driveのバージョンは出典記録として保存し、自動同期の判定には使わない。
 
@@ -74,7 +135,7 @@ Driveの所有者を作成者、更新日時を発表年と推測しない。取
 
 ## PDF/PPTX登録情報
 
-現在の登録APIはファイルに加え、`title`、`authors[]`、`folderPath[]` を受け取る。`title` は必須、著者とフォルダ階層は任意とする。サーバー側でファイル形式を検証し、処理状態と保存先を記録する。ページ画像・見出し・概要・ページ数は取込処理の結果として追加する。`category` と `presentationYear` は任意の登録情報として追加する予定で、既存資料も後から修正できるようにする。登録日時の保存は今後の拡張項目とする。
+現在の登録APIはファイルに加え、`title`、`authors[]`、`folderPath[]` を受け取る。`title` は必須、著者とフォルダ階層は任意とする。サーバー側でファイル形式を検証し、処理状態と保存先を記録する。ページ画像・見出し・概要・ページ数は取込処理の結果として追加する。`category` と `presentationYear` は任意の登録情報とし、既存資料も後から修正できる。登録日時の保存は今後の拡張項目とする。
 
 ## エージェント・Skillからの利用
 

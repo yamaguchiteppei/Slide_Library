@@ -58,7 +58,7 @@ APIでいうページは、PDF/PPTXの1ページを表すスライド資産で�
 }
 ```
 
-`query` は空白で区切った各語を資料タイトル・ファイル名・著者・ページの見出し・概要・抽出全文に部分一致させる。語ごとに一致する場所が異なってもよい。各語は順不同で、Unicode NFKC 正規化と大文字小文字を無視して比較する。全文では、スライド内の改行で分かれた日本語の語もつなげて照合する。全文は一覧・検索・詳細の応答に含めない。`filters.tag` はページのタグ名に完全一致、`filters.author` は資料の `authors[]` に含まれる著者名に完全一致、`filters.folderPath` は階層の前方一致とする。各条件は任意で、複数条件はANDで組み合わせる。条件がなければ全ページを検索対象とし、該当しなければ空の `items` と `total: 0` を返す。自由文の意味検索や `slideRole`・`visualType` などの条件は、対応するメタデータと検索処理を追加する段階で拡張する。
+`query` は空白で区切った各語を資料タイトル・ファイル名・著者・ページの見出し・概要・抽出全文に部分一致させる。語ごとに一致する場所が異なってもよい。各語は順不同で、Unicode NFKC 正規化と大文字小文字を無視して比較する。全文では、スライド内の改行で分かれた日本語の語もつなげて照合する。全文は一覧・検索・詳細の応答に含めない。`filters.tag` はページのタグ名に完全一致、`filters.author` は資料の `authors[]` に含まれる著者名に完全一致、`filters.folderPath` は階層の前方一致とする。各条件は任意で、複数条件はANDで組み合わせる。条件がなければ全ページを検索対象とし、該当しなければ空の `items` と `total: 0` を返す。自由文の意味検索や `visualType` などの条件は、対応するメタデータと検索処理を追加する段階で拡張する。
 
 `limit` は省略時20、最大100、`offset` は省略時0とする。どちらも整数で、`limit` は1以上、`offset` は0以上。範囲外は `400`。`total` は絞り込み後・ページ分割前の件数とする。一覧・検索とも `Page.id` の昇順で並べてから `offset` と `limit` を適用する。
 
@@ -66,7 +66,7 @@ APIでいうページは、PDF/PPTXの1ページを表すスライド資産で�
 
 `Page.document.coverHeading` には表紙の大きな見出しの抽出候補を文字列で返す。抽出できない場合は `null`。表示中ページの `heading` とは別の資料全体の情報である。既存の `authors[]` は画面上で「作成者」と表記し、紹介対象の論文著者とは区別する。`authors[]` が空の場合、`Page.document.creatorCandidate` と `creatorCandidateSource`（`cover` / `filename`）に表紙またはファイル名から得た未確認の候補を返す。候補がない場合はどちらも `null`。作成者フィルタは引き続き確認済みの `authors[]` に一致させる。自由文検索はファイル名も対象に含める。
 
-`slideRoleCandidate` は見出しから判定した未確認の役割で、一覧・検索・詳細の各応答に含める。現在の `slideRole` は確定値を登録する機能がないため `null`。候補は保存済みの `tags[]` に追加しない。見出しから判定できない場合も `null` とし、役割による絞り込みは未対応とする。
+`slideRoleCandidate` は見出しから判定した未確認の役割で、一覧・検索・詳細の各応答に含める。`slideRole` は利用者が確認した値で、未確認なら `null`。候補は保存済みの `tags[]` に追加しない。見出しから判定できない場合の候補は `null` とする。
 
 登録直後のページの `tags` は空配列とし、ユーザーが `PUT /api/pages/{pageId}/tags` で付ける・修正する。空配列を送るとタグをすべて外す。タグは前後の空白を除いた空でない文字列とし、重複や空文字列を含む場合は `400` とする。
 
@@ -86,15 +86,24 @@ APIでいうページは、PDF/PPTXの1ページを表すスライド資産で�
 
 資料単位の一覧・検索で全ページ取得が重くなった段階では、サーバー側の資料検索・集計APIを検討する。資料内ページ一覧APIは、資料全体を開いたときの移動に使う。
 
-現行の検索条件は `query`・タグ・著者・元フォルダである。資料区分・発表年・スライドの役割による絞り込みはまだ対応していない。追加する項目と値は[データ設計](data-model.md)にまとめる。
+検索条件は `query`・タグ・著者・元フォルダと、[検索メタデータのAPI](#検索メタデータのapi採用仕様issue-39実装は-43)で定める資料区分・発表年・スライドの役割である。項目と値の意味は[データ設計](data-model.md)にまとめる。
 
 Backendは登録したPDF/PPTXをページ画像とテキストに変換し、ページ一覧・検索・詳細・資料内ページ一覧・プレビューから参照できる。画像からの文字認識は行わないため、文字を含まないページの見出し・概要・抽出全文は空文字列になる。
 
-## 検索メタデータのAPI拡張案（Issue #39・未実装）
+## 検索メタデータのAPI（採用仕様・Issue #39、実装は #43）
 
-`PageSummary` と `Page` に `slideRole: string | null`、各応答の `document` に `category: string | null` と `presentationYear: number | null` を追加する。`Page` の `document` には `origin: { "kind": "upload" | "google_drive" }` を追加する。既存資料の区分・発表年・役割は `null`、登録経路は `upload` とし、保存済みJSONに新項目がなくても読み込める既定値を設ける。DriveファイルIDなどの内部情報は通常のページ応答に含めない。
+`PageSummary` と `Page` は `slideRole`・`slideRoleCandidate` を、各応答の `document` は `category`・`presentationYear` を持つ。`Page.document` にはさらに `titleConfirmed` と `origin: { "kind": "upload" | "google_drive" }` を含める。項目がない既存データは `null`、`titleConfirmed: false`、`upload` として読む。DriveのIDは応答に含めない。
 
-`POST /api/pages/search` の `filters` に `category`、`presentationYear`、`slideRole`、`folderId` を追加する。前の3項目は指定値に完全一致させる。`folderId` はDrive由来の資料が保持するフォルダIDの階層に含まれるかで判定し、既存の `folderPath` は名前による絞り込みとして残す。条件は任意で、指定した条件をANDで組み合わせる。未設定値を絞り込む条件は初期対応に含めない。例：
+### 絞り込み
+
+`POST /api/pages/search` の `filters` に次の条件を追加する。条件は任意で、既存の条件とANDで組み合わせる。
+
+| 条件 | 一致のしかた |
+| --- | --- |
+| `category` | 資料区分に完全一致 |
+| `presentationYear` | 発表年に完全一致 |
+| `slideRole` | 確認済みの役割に完全一致 |
+| `includeRoleCandidates` | `true` の場合、役割が未確認のページは `slideRoleCandidate` でも一致させる。既定は `false` |
 
 ```json
 {
@@ -102,22 +111,35 @@ Backendは登録したPDF/PPTXをページ画像とテキストに変換し、�
   "filters": {
     "category": "research_presentation",
     "presentationYear": 2026,
-    "slideRole": "method"
-  },
-  "limit": 20,
-  "offset": 0
+    "slideRole": "method",
+    "includeRoleCandidates": true
+  }
 }
 ```
 
-多数のDrive資料を取り込んだ後もフィルタ候補を得るため、`GET /api/search/facets?field=...&q=...&limit=50&offset=0` を追加する。`field` は `authors`, `tags`, `folders`, `categories`, `presentationYears`, `slideRoles` のいずれか。応答は選択した項目の `items`, `total`, `limit`, `offset` を持ち、候補名の部分一致検索とページ分割に対応する。`limit`・`offset` は既存の一覧APIと同じ範囲とし、`q` の省略時は全候補を対象にする。`null` は候補から除く。候補は検索結果の現在ページには依存させない。
+### 絞り込みの候補
 
-`folders` では各階層を候補として返す。`items` の例は `[{"kind":"google_drive","value":"folder-id","label":"論文読み会 / 2025"},{"kind":"upload","value":"論文読み会/2025","label":"論文読み会 / 2025"}]` とする。Drive由来の選択値は `filters.folderId`、手入力の元フォルダは `filters.folderPath` に使う。同名や `/` を含むDriveフォルダ名はIDで区別する。他の `field` の `items` は文字列または年の数値の配列とする。
+`GET /api/search/facets?field=...&q=...&limit=50&offset=0`
 
-この `folders` 候補は取り込み済み資料の元フォルダを選ぶためのもので、Drive上の未取り込みフォルダを閲覧するAPIとは分ける。手動アップロードの登録画面でも、既存の元フォルダ名を入力候補として再利用できる。選んだ名前を付けても登録経路は `upload` のままとし、Driveから取得した出典情報として扱わない。
+| `field` | 値 | 並び順 |
+| --- | --- | --- |
+| `authors`, `tags` | 名前 | 名前順 |
+| `folders` | 各階層を `/` でつないだ `folderPath`。親フォルダも候補に含める | 名前順 |
+| `categories`, `slideRoles` | 値のコード | 定義順 |
+| `presentationYears` | 西暦年（数値） | 新しい順 |
 
-`POST /api/documents` の登録フォームには任意の `category` と `presentationYear` を追加する。登録後の訂正には `PATCH /api/documents/{documentId}/metadata`（`title`, `authors`, `category`, `presentationYear` の一部）と `PATCH /api/pages/{pageId}/metadata`（`slideRole`）を設ける。省略した項目は変更せず、`category`・`presentationYear`・`slideRole` の `null` は未設定に戻し、`authors: []` は著者を空にする。資料メタデータの正本は `Document` とし、ページ応答と検索は常に現在の資料情報を参照する。保存済みページ内の資料スナップショットに依存しない。更新は既存のメタデータロック内で読み取り・変更・保存を行い、別項目への同時更新が失われないようにする。出典のDriveファイルIDやフォルダIDはこの更新APIで変更しない。
+応答は `items`, `total`, `limit`, `offset` を持つ。`items` は `[{ "value": "論文読み会/2025", "count": 24 }]` の形で、`count` はその値で絞り込んだときのページ数とする。`q` は値への部分一致で、省略時は全候補を返す。`limit`・`offset` の範囲は一覧APIと同じ。未設定値は含めない。候補は現在の検索条件に依存しない。`field=slideRoles` では `includeRoleCandidates=true` を指定すると候補の役割も数える。不明な `field` は `422`。
 
-検索画面では現在の元フォルダ・著者・タグに資料区分・発表年・ページの役割を加える。資料単位表示でも同じページ検索結果を資料IDでまとめるため、`slideRole` は「その役割のページを含む資料」という意味になる。候補はFacet APIから取得し、ページ一覧を全件取得して候補を作る方式を置き換える。
+### 登録と訂正
+
+`POST /api/documents` は任意の `category` と `presentationYear` を受け取る。
+
+| メソッド・パス | 本文 | 応答 |
+| --- | --- | --- |
+| `PATCH /api/documents/{documentId}/metadata` | `title`, `authors`, `category`, `presentationYear` の一部 | `200` と更新後の資料情報 |
+| `PATCH /api/pages/{pageId}/metadata` | `slideRole` | `200` と更新後の `Page` |
+
+省略した項目は変更しない。`category`・`presentationYear`・`slideRole` の `null` は未設定に戻し、`authors: []` は作成者を空にする。`title` を送ると `titleConfirmed` を `true` にする。空のタイトル、空または重複した作成者は `400`、範囲外の値と未知の項目は `422`、解析が完了していない資料と存在しないIDは `404` とする。更新はメタデータロック内で読み取り・変更・保存を行う。元フォルダと `origin` は変更できない。
 
 ## Driveからの一括取り込み（実装済み）
 
