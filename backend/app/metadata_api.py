@@ -111,6 +111,7 @@ def list_facets(
 )
 def update_document_metadata(documentId: str, request: DocumentMetadataUpdate):
     changes = request.model_dump(exclude_unset=True)
+    reviewed = {"authors", "category", "presentationYear"} & changes.keys()
     if "title" in changes:
         changes["title"] = changes["title"].strip()
         if not changes["title"]:
@@ -132,10 +133,16 @@ def update_document_metadata(documentId: str, request: DocumentMetadataUpdate):
         for key in changes:
             registered.setdefault(key, document.get(key))
         document.update(changes)
+        document["reviewedFields"] = sorted(
+            reviewed.union(document.get("reviewedFields", []))
+        )
         library.write_documents(documents)
         return library.document_detail(document)
 
 
 @router.patch("/pages/{pageId}/metadata", response_model=library.Page)
 def update_page_metadata(pageId: str, request: PageMetadataUpdate):
-    return library.update_page(pageId, request.model_dump(exclude_unset=True))
+    changes = request.model_dump(exclude_unset=True)
+    if "slideRole" in changes:
+        changes["slideRoleReviewed"] = True
+    return library.update_page(pageId, changes)

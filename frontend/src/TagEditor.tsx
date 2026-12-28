@@ -25,7 +25,7 @@ export function TagEditor({ page, onSaved, onEditingChange }: {
     onEditingChange(true)
     const controller = new AbortController()
     controllerRef.current = controller
-    getFacets('tags', '', false, controller.signal).then((result) => {
+    getFacets('tags', '', controller.signal).then((result) => {
       if (!controller.signal.aborted) setKnown(result.items.map((item) => String(item.value)))
     }).catch(() => { /* Suggestions are optional. */ })
   }

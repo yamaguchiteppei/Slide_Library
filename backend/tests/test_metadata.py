@@ -98,6 +98,9 @@ def test_role_filter_separates_confirmed_and_candidate(client) -> None:
     assert found(client, slideRole="background") == set()
     with_candidates = {"slideRole": "background", "includeCandidates": True}
     assert found(client, **with_candidates) == {background["id"]}
+    assert facets(client, "slideRoles", includeCandidates=True) == [
+        ("background", 1)
+    ]
 
     # Confirming another role replaces the candidate.
     updated = client.patch(
@@ -109,12 +112,10 @@ def test_role_filter_separates_confirmed_and_candidate(client) -> None:
     assert found(client, slideRole="overview") == {background["id"]}
     assert facets(client, "slideRoles") == [("overview", 1)]
 
+    # Clearing the role is also an answer, so it is not guessed again.
     client.patch(f"/api/pages/{background['id']}/metadata", json={"slideRole": None})
-    assert found(client, **with_candidates) == {background["id"]}
-    assert facets(client, "slideRoles") == []
-    assert facets(client, "slideRoles", includeCandidates=True) == [
-        ("background", 1)
-    ]
+    assert found(client, **with_candidates) == set()
+    assert facets(client, "slideRoles", includeCandidates=True) == []
     assert figure["slideRoleCandidate"] is None
 
 

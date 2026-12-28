@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { flushSync } from 'react-dom'
 import { Brand } from './Brand'
 import { FilterPanel } from './FilterPanel'
-import { CandidateConfirmation, DocumentEditor, RoleEditor } from './MetadataEditor'
+import { DocumentEditor, RoleEditor } from './MetadataEditor'
 import { NotFoundPage } from './NotFoundPage'
 import { RegistrationPage } from './RegistrationPage'
 import { SlidePreview } from './SlidePreview'
@@ -42,11 +42,11 @@ function append<T>(current: Results<T>, next: ResultList<T>, id: (item: T) => st
   return { items: [...current.items, ...next.items.filter((item) => !known.has(id(item)))], total: next.total, offset: current.offset + next.items.length }
 }
 const emptyFilters: SearchFilters = {
-  tag: '', folderPath: '', author: '', category: '', presentationYear: '', slideRole: '', confirmed: '',
+  tag: '', folderPath: '', author: '', category: '', presentationYear: '', slideRole: '',
 }
 const filterKeys = Object.keys(emptyFilters) as (keyof SearchFilters)[]
 const filterLabels: Record<keyof SearchFilters, string> = {
-  tag: 'タグ', folderPath: 'ディレクトリ', author: '作成者', category: '資料区分', presentationYear: '発表年', slideRole: '役割', confirmed: '推定値',
+  tag: 'タグ', folderPath: 'ディレクトリ', author: '作成者', category: '資料区分', presentationYear: '発表年', slideRole: '役割',
 }
 
 function sameFilters(a: SearchFilters, b: SearchFilters) {
@@ -57,7 +57,6 @@ function filterText(key: keyof SearchFilters, value: string) {
   if (key === 'category') return categoryLabels[value] ?? value
   if (key === 'slideRole') return roleLabels[value] ?? value
   if (key === 'presentationYear') return `${value}年`
-  if (key === 'confirmed') return '含めない'
   return key === 'folderPath' ? value.split('/').join(' / ') : value
 }
 
@@ -104,15 +103,13 @@ function pageBadges(page: PageSummary) {
   const role = roleCode && roleCode !== 'other'
     ? roleLabels[roleCode] ?? roleCode
     : null
-  const inferred = !page.slideRole && !!page.slideRoleCandidate
   return [
     ...(role ? [{
       key: `role-${roleCode}`, label: role,
-      kind: inferred ? 'role-candidate' : 'role',
-      title: inferred ? '見出しから推定した役割' : undefined,
+      kind: 'role',
     }] : []),
     ...page.tags.filter((tag) => tag !== role).map((tag) => ({
-      key: `tag-${tag}`, label: tag, kind: 'tag', title: undefined,
+      key: `tag-${tag}`, label: tag, kind: 'tag',
     })),
   ]
 }
@@ -139,12 +136,12 @@ function SearchMessage(props: SearchMessageProps) {
   </div>
 }
 
-/** The creator and the year; a guess is always marked as one. */
+/** The creator and the year, guessed from names and the cover until someone saves them. */
 function documentFacts(document: DocumentSummary) {
   const { authors, authorCandidates = [], presentationYear, presentationYearCandidate } = document
   return [
-    authors.length > 0 ? authors.join('・') : authorCandidates.length > 0 ? `${authorCandidates.join('・')}（推定）` : '',
-    presentationYear ? `${presentationYear}年` : presentationYearCandidate ? `${presentationYearCandidate}年（推定）` : '',
+    (authors.length > 0 ? authors : authorCandidates).join('・'),
+    yearText(presentationYear ?? presentationYearCandidate),
   ]
 }
 
@@ -166,18 +163,13 @@ function ResultCard({
       <div className="card-heading">{title}</div>
       {page && <div className="card-deck" title={preview.document.title}>{preview.document.title}</div>}
       <div className="card-meta">{facts.join(' · ')}</div>
-      {badges.length > 0 && <div className="card-tags">{badges.map((badge) => <span className={`card-tag card-tag--${badge.kind}`} key={badge.key} title={badge.title}>{badge.label}</span>)}</div>}
+      {badges.length > 0 && <div className="card-tags">{badges.map((badge) => <span className={`card-tag card-tag--${badge.kind}`} key={badge.key}>{badge.label}</span>)}</div>}
     </div>
   </button>
 }
 
 const categoryText = (value?: string | null) => value ? categoryLabels[value] ?? value : ''
 const yearText = (value?: number | null) => value ? `${value}年` : ''
-
-function Fact({ value, candidate, empty }: { value: string; candidate?: string; empty: string }) {
-  if (value || !candidate) return value || empty
-  return <>{candidate} <span className="detail-tag detail-tag--role-candidate" title="ファイル名・フォルダ名・表紙から推定した値">推定</span></>
-}
 
 function Detail({
   id, kind, overlay, onClose, onSelectSlide, onMissing, onFallbackDeck, onPageSaved, onDocumentSaved,
@@ -268,7 +260,7 @@ function Detail({
   const savePage = (saved: Page) => { setPage(saved); onPageSaved(saved) }
   const saveDocument = (saved: DocumentDetail) => {
     // Candidates of old documents are extracted only when a page is opened.
-    if (page) setPage({ ...page, document: { ...saved, coverHeading: saved.coverHeading ?? page.document.coverHeading, creatorCandidate: saved.creatorCandidate ?? page.document.creatorCandidate, authorCandidates: saved.authors.length > 0 || saved.authorCandidates?.length ? saved.authorCandidates : page.document.authorCandidates } })
+    if (page) setPage({ ...page, document: { ...saved, coverHeading: saved.coverHeading ?? page.document.coverHeading, creatorCandidate: saved.creatorCandidate ?? page.document.creatorCandidate } })
     setEditing(false)
     onDocumentSaved(saved)
   }
@@ -306,7 +298,7 @@ function Detail({
           <h2>{heading}</h2>
           <div className="detail-labels">
             {kind === 'slide' && <span className="detail-page-number">p.{page.pageNumber} / {related.length}</span>}
-            {kind === 'slide' && pageBadges(page).map((badge) => <span className={`detail-tag detail-tag--${badge.kind}`} key={badge.key} title={badge.title}>{badge.label}</span>)}
+            {kind === 'slide' && pageBadges(page).map((badge) => <span className={`detail-tag detail-tag--${badge.kind}`} key={badge.key}>{badge.label}</span>)}
           </div>
         </div>
         <div className="detail-visual">
@@ -321,11 +313,11 @@ function Detail({
         </div>
         <section className="detail-facts" aria-labelledby="detail-source-title">
           {kind === 'slide' && <div className="detail-group"><h3>このページ</h3><RoleEditor page={page} onSaved={savePage} /><TagEditor page={page} onSaved={savePage} onEditingChange={setEditingTags} /></div>}
-          <div className="detail-group"><div className="detail-group-heading"><h3 id="detail-source-title">資料の情報</h3>{!editing && <button type="button" onClick={() => setEditing(true)}>編集</button>}</div>{editing ? <DocumentEditor documentInfo={documentInfo} onCancel={() => setEditing(false)} onSaved={saveDocument} /> : <><dl>
-            <dt>作成者</dt><dd><Fact value={documentInfo.authors.join('、')} candidate={documentInfo.authorCandidates?.join('、')} empty="未登録" /></dd>
-            <dt>資料区分</dt><dd><Fact value={categoryText(documentInfo.category)} candidate={categoryText(documentInfo.categoryCandidate)} empty="未設定" /></dd>
-            <dt>発表年</dt><dd><Fact value={yearText(documentInfo.presentationYear)} candidate={yearText(documentInfo.presentationYearCandidate)} empty="未設定" /></dd>
-            {documentInfo.folderPath.length > 0 && <><dt>ディレクトリ</dt><dd>{documentInfo.folderPath.join(' / ')}</dd></>}<dt>登録経路</dt><dd>{documentInfo.origin?.kind === 'google_drive' ? 'Google Drive' : '手動登録'}</dd><dt>登録形式</dt><dd>{documentInfo.format.toUpperCase()}</dd><dt>ファイル名</dt><dd>{documentInfo.fileName}</dd></dl><CandidateConfirmation documentInfo={documentInfo} onSaved={saveDocument} /></>}</div>
+          <div className="detail-group"><div className="detail-group-heading"><h3 id="detail-source-title">資料の情報</h3>{!editing && <button type="button" onClick={() => setEditing(true)}>編集</button>}</div>{editing ? <DocumentEditor documentInfo={documentInfo} onCancel={() => setEditing(false)} onSaved={saveDocument} /> : <dl>
+            <dt>作成者</dt><dd>{(documentInfo.authors.length > 0 ? documentInfo.authors : documentInfo.authorCandidates ?? []).join('、') || '未登録'}</dd>
+            <dt>資料区分</dt><dd>{categoryText(documentInfo.category ?? documentInfo.categoryCandidate) || '未設定'}</dd>
+            <dt>発表年</dt><dd>{yearText(documentInfo.presentationYear ?? documentInfo.presentationYearCandidate) || '未設定'}</dd>
+            {documentInfo.folderPath.length > 0 && <><dt>ディレクトリ</dt><dd>{documentInfo.folderPath.join(' / ')}</dd></>}<dt>登録経路</dt><dd>{documentInfo.origin?.kind === 'google_drive' ? 'Google Drive' : '手動登録'}</dd><dt>登録形式</dt><dd>{documentInfo.format.toUpperCase()}</dd><dt>ファイル名</dt><dd>{documentInfo.fileName}</dd></dl>}</div>
           <button type="button" className="source-button" disabled={downloadStatus === 'loading'} onClick={() => { void downloadSource() }}>{downloadStatus === 'loading' ? 'ダウンロードを準備中…' : '元資料全体をダウンロード'}</button>
           {downloadStatus === 'error' && <p className="download-error" role="alert">元資料を取得できませんでした。再試行してください。</p>}
         </section>

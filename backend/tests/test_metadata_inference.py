@@ -179,3 +179,16 @@ def test_existing_documents_get_a_creator_from_the_stored_cover(client) -> None:
             time.sleep(0.1)
         assert total(restarted, author="山田太郎", includeCandidates=True) == 1
     assert library.read_documents()[confirmed_id]["authors"] == ["登録済み"]
+
+
+def test_a_wrong_guess_can_be_cleared(client) -> None:
+    document_id = upload(client)
+    path = f"/api/documents/{document_id}/metadata"
+    detail = client.patch(path, json={"authors": [], "category": None}).json()
+    assert detail["authorCandidates"] == [] and detail["categoryCandidate"] is None
+    assert detail["presentationYearCandidate"] == 2025  # Not reviewed yet.
+    assert client.patch(path, json={"title": "改題"}).json()["authorCandidates"] == []
+    assert total(client, author="山田太郎", includeCandidates=True) == 0
+    page = client.get(f"/api/documents/{document_id}/pages").json()["items"][0]
+    opened = client.get(f"/api/pages/{page['id']}").json()["document"]
+    assert opened["authorCandidates"] == [] and opened["creatorCandidate"] is None
