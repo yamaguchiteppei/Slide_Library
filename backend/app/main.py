@@ -7,7 +7,12 @@ from fastapi import FastAPI
 
 from app.drive_imports import resume_imports, run_automatic_import
 from app.drive_imports import router as drive_import_router
-from app.slide_library_api import process_document, read_documents
+from app.slide_library_api import (
+    backfill_document_text,
+    documents_without_text,
+    process_document,
+    read_documents,
+)
 from app.slide_library_api import router as slide_library_router
 
 logger = logging.getLogger(__name__)
@@ -42,13 +47,23 @@ async def lifespan(_app: FastAPI):
                 logger.error("Automatic Drive import failed; check Drive configuration")
             await asyncio.sleep(interval)
 
-    recovery = asyncio.create_task(resume_pending())
+    async def backfill_texts() -> None:
+        try:
+            for document_id in await asyncio.to_thread(documents_without_text):
+                await asyncio.to_thread(backfill_document_text, document_id)
+        except Exception:
+            logger.exception("Failed to extract the text of existing documents")
+
+    tasks = [
+        asyncio.create_task(resume_pending()), asyncio.create_task(backfill_texts()),
+    ]
     try:
         yield
     finally:
-        recovery.cancel()
-        with suppress(asyncio.CancelledError):
-            await recovery
+        for task in tasks:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
 app = FastAPI(
     title="Slide Library API",
