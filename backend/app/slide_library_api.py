@@ -41,6 +41,7 @@ from app.importer import (
     run_command,
 )
 from app.limits import MAX_FILE_SIZE
+from app.metadata import DocumentCategory, PresentationYear
 from app.role_inference import SlideRole, infer_slide_role
 
 router = APIRouter(prefix="/api", tags=["Slide Library"])
@@ -71,6 +72,12 @@ class DocumentSummary(BaseModel):
     title: str
     authors: list[str]
     folderPath: list[str]
+    category: DocumentCategory | None = None
+    presentationYear: PresentationYear | None = None
+
+
+class DocumentOrigin(BaseModel):
+    kind: Literal["upload", "google_drive"] = "upload"
 
 
 class DocumentDetail(DocumentSummary):
@@ -79,6 +86,8 @@ class DocumentDetail(DocumentSummary):
     coverHeading: str | None = None
     creatorCandidate: str | None = None
     creatorCandidateSource: Literal["cover", "filename"] | None = None
+    titleConfirmed: bool = False
+    origin: DocumentOrigin = Field(default_factory=DocumentOrigin)
 
 
 class PageSummary(BaseModel):
@@ -109,6 +118,10 @@ class SearchFilters(BaseModel):
     tag: str | None = None
     folderPath: str | None = None
     author: str | None = None
+    category: DocumentCategory | None = None
+    presentationYear: int | None = None
+    slideRole: SlideRole | None = None
+    includeRoleCandidates: bool = False
 
 
 class SearchRequest(BaseModel):
@@ -160,13 +173,42 @@ def with_role_candidate(page: Page) -> Page:
     return page.model_copy(update={"slideRoleCandidate": candidate})
 
 
+def effective_role(page: Page, include_candidate: bool) -> SlideRole | None:
+    if page.slideRole is None and include_candidate:
+        return page.slideRoleCandidate
+    return page.slideRole
+
+
+def document_detail(
+    document: dict, snapshot: DocumentDetail | None = None
+) -> DocumentDetail:
+    """Describe the current document; a page only keeps an old snapshot of it."""
+    stored = snapshot.model_dump() if snapshot else {}
+    stored |= {
+        key: value for key, value in document.items()
+        if key in DocumentDetail.model_fields
+        # Cover candidates may only exist in the snapshot.
+        and not (value is None and stored.get(key) is not None
+                 and key in {"coverHeading", "creatorCandidate",
+                             "creatorCandidateSource"})
+    }
+    stored["origin"] = {"kind": document.get("origin", {}).get("kind", "upload")}
+    return DocumentDetail.model_validate(stored)
+
+
 def visible_pages() -> dict[str, Page]:
     documents = read_documents()
+    details: dict[str, DocumentDetail] = {}
     ready = {}
     for page_id, page in read_pages().items():
-        if documents.get(page.documentId, {}).get("status") != "ready":
+        document = documents.get(page.documentId, {})
+        if document.get("status") != "ready":
             continue
-        ready[page_id] = with_role_candidate(page)
+        if page.documentId not in details:
+            details[page.documentId] = document_detail(document, page.document)
+        ready[page_id] = with_role_candidate(page).model_copy(
+            update={"document": details[page.documentId]}
+        )
     return ready
 
 
@@ -232,6 +274,19 @@ def search_pages(request: SearchRequest):
             if request.filters.author not in doc.authors:
                 continue
 
+        filters = request.filters
+        if filters.category is not None and filters.category != doc.category:
+            continue
+
+        if filters.presentationYear is not None:
+            if filters.presentationYear != doc.presentationYear:
+                continue
+
+        if filters.slideRole is not None:
+            role = effective_role(page, filters.includeRoleCandidates)
+            if filters.slideRole != role:
+                continue
+
         if request.filters.folderPath is not None:
             folder = "/".join(doc.folderPath)
             prefix = request.filters.folderPath.strip("/")
@@ -251,13 +306,11 @@ def get_page(pageId: str):
     if page is None:
         raise HTTPException(status_code=404, detail="Page not found")
     document = read_documents().get(page.documentId, {})
-    cover_heading = page.document.coverHeading or document.get("coverHeading")
-    creator_candidate = page.document.creatorCandidate or document.get(
-        "creatorCandidate"
-    )
-    creator_source = page.document.creatorCandidateSource or document.get(
-        "creatorCandidateSource"
-    )
+    cover_heading = page.document.coverHeading
+    # A confirmed creator replaces the inferred one.
+    confirmed = bool(page.document.authors)
+    creator_candidate = None if confirmed else page.document.creatorCandidate
+    creator_source = None if confirmed else page.document.creatorCandidateSource
     if not cover_heading or (not creator_candidate and not page.document.authors):
         source_path = Path(document.get("savedPath", "")).resolve()
         if (
@@ -356,17 +409,17 @@ def update_tags(pageId: str, request: TagsRequest):
             detail="Tags must be nonempty and unique",
         )
 
+    return update_page(pageId, {"tags": tags})
+
+
+def update_page(page_id: str, changes: dict) -> Page:
     with PAGES_LOCK, metadata_file_lock():
-        pages = read_pages()
-        page = pages.get(pageId)
-        if (
-            page is None
-            or read_documents().get(page.documentId, {}).get("status") != "ready"
-        ):
+        if page_id not in visible_pages():
             raise HTTPException(status_code=404, detail="Page not found")
-        page.tags = tags
+        pages = read_pages()
+        pages[page_id] = pages[page_id].model_copy(update=changes)
         write_pages(pages)
-        return with_role_candidate(page)
+        return visible_pages()[page_id]
 
 
 def read_documents() -> dict:
@@ -415,12 +468,15 @@ async def upload_document(
     authors: Annotated[list[str] | None, Form()] = None,
     folderPath: Annotated[list[str] | None, Form()] = None,
     requestId: Annotated[str | None, Form()] = None,
+    category: Annotated[DocumentCategory | None, Form()] = None,
+    presentationYear: Annotated[PresentationYear | None, Form()] = None,
 ):
     content = await file.read(MAX_FILE_SIZE + 1)
     await file.close()
     return store_document(
         background_tasks, content, file.filename or "", title,
         authors, folderPath, requestId,
+        category=category, presentation_year=presentationYear,
     )
 
 
@@ -428,6 +484,7 @@ def store_document(
     background_tasks: BackgroundTasks, content: bytes, filename: str, title: str,
     authors: list[str] | None, folderPath: list[str] | None,
     requestId: str | None, origin: dict | None = None,
+    category: str | None = None, presentation_year: int | None = None,
 ):
     filename = safe_filename(filename)
     suffix = Path(filename).suffix.lower()
@@ -465,6 +522,8 @@ def store_document(
         "title": title.strip(),
         "authors": authors or [],
         "folderPath": folderPath or [],
+        "category": category,
+        "presentationYear": presentation_year,
         "fileName": filename,
         "format": suffix.lstrip("."),
         "contentSha256": checksum,
@@ -481,7 +540,8 @@ def store_document(
                  if document.get("requestId") == requestId), None
             )
             if existing:
-                if any(existing.get(key) != value for key, value in metadata.items()):
+                original = existing | existing.get("registered", {})
+                if any(original.get(key) != value for key, value in metadata.items()):
                     raise HTTPException(
                         status_code=409, detail="requestId already used"
                     )
@@ -606,17 +666,11 @@ def _process_document(document_id: str) -> None:
             staged_previews = workspace / "previews"
             staged_previews.mkdir()
 
-            detail = DocumentDetail(
-                id=document_id,
-                title=document["title"],
-                authors=document["authors"],
-                folderPath=document["folderPath"],
-                fileName=document["fileName"],
-                format=document["format"],
-                coverHeading=cover_heading or None,
-                creatorCandidate=creator_candidate,
-                creatorCandidateSource=creator_source,
-            )
+            detail = document_detail(document | {
+                "coverHeading": cover_heading or None,
+                "creatorCandidate": creator_candidate,
+                "creatorCandidateSource": creator_source,
+            })
             new_pages = {}
             new_texts = {}
             for extracted_page in extracted:
