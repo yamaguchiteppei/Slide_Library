@@ -9,7 +9,6 @@ import logging
 import os
 import shutil
 import tempfile
-import unicodedata
 import uuid
 from contextlib import contextmanager
 from functools import lru_cache
@@ -29,12 +28,15 @@ from fastapi import (
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from app import page_text
 from app.google_drive import DriveClient
 from app.importer import (
     ImportFailure,
+    convert_to_pdf,
     extract_cover_heading,
     extract_creator_from_cover,
     extract_creator_from_filename,
+    extract_full_texts,
     extract_pages,
     run_command,
 )
@@ -136,6 +138,10 @@ class DocumentStatus(BaseModel):
 PAGES: dict[str, Page] = {}
 
 
+def text_database() -> Path:
+    return DATA_DIR / "page-text.sqlite3"
+
+
 def read_pages() -> dict[str, Page]:
     pages = dict(PAGES)
     if PAGE_METADATA_FILE.exists():
@@ -201,7 +207,10 @@ def list_pages(
 def search_pages(request: SearchRequest):
     validate_pagination(request.limit, request.offset)
     matched = []
-    terms = unicodedata.normalize("NFKC", request.query).casefold().split()
+    terms = page_text.normalize(request.query).split()
+    text_hits = {
+        term: page_text.pages_containing(text_database(), term) for term in terms
+    }
 
     for page in visible_pages().values():
         doc = page.document
@@ -209,8 +218,10 @@ def search_pages(request: SearchRequest):
             [doc.title, doc.fileName, *doc.authors, page.heading, page.summary]
         )
 
-        normalized = unicodedata.normalize("NFKC", searchable).casefold()
-        if any(term not in normalized for term in terms):
+        normalized = page_text.normalize(searchable)
+        if any(
+            term not in normalized and page.id not in text_hits[term] for term in terms
+        ):
             continue
 
         if request.filters.tag is not None:
@@ -607,12 +618,14 @@ def _process_document(document_id: str) -> None:
                 creatorCandidateSource=creator_source,
             )
             new_pages = {}
+            new_texts = {}
             for extracted_page in extracted:
                 page_id = str(uuid.uuid4())
                 shutil.copy2(
                     extracted_page.image_path,
                     staged_previews / f"{extracted_page.page_number}.png",
                 )
+                new_texts[page_id] = extracted_page.text
                 new_pages[page_id] = Page(
                     id=page_id,
                     documentId=document_id,
@@ -629,6 +642,7 @@ def _process_document(document_id: str) -> None:
                 shutil.rmtree(preview_dir)
             staged_previews.rename(preview_dir)
             with PAGES_LOCK, metadata_file_lock():
+                page_text.replace_document(text_database(), document_id, new_texts)
                 pages = read_pages()
                 pages = {
                     page_id: page for page_id, page in pages.items()
@@ -655,6 +669,41 @@ def _process_document(document_id: str) -> None:
         set_document_result(document_id, "failed", error=error)
     except Exception:
         logger.exception("Failed to update import status for %s", document_id)
+
+
+def documents_without_text() -> list[str]:
+    """Ready documents registered before full text was stored."""
+    stored = page_text.stored_page_ids(text_database())
+    return sorted({
+        page.documentId for page_id, page in visible_pages().items()
+        if page_id not in stored
+    })
+
+
+def backfill_document_text(document_id: str) -> None:
+    """Extract text again without touching page IDs, tags or previews."""
+    document = read_documents().get(document_id, {})
+    source_path = Path(document.get("savedPath", "")).resolve()
+    if (
+        not source_path.is_relative_to(UPLOAD_DIR.resolve())
+        or not source_path.is_file()
+    ):
+        logger.warning("No source file to extract text from: %s", document_id)
+        return
+    try:
+        with tempfile.TemporaryDirectory(prefix="slide-text-", dir=DATA_DIR) as name:
+            texts = extract_full_texts(
+                convert_to_pdf(source_path, document["format"], Path(name))
+            )
+    except ImportFailure as exc:
+        logger.warning("Failed to extract text of %s: %s", document_id, exc)
+        return
+    with PAGES_LOCK, metadata_file_lock():
+        pages = [p for p in read_pages().values() if p.documentId == document_id]
+        page_text.replace_document(text_database(), document_id, {
+            page.id: texts[page.pageNumber - 1] if page.pageNumber <= len(texts) else ""
+            for page in pages
+        })
 
 
 @router.get(

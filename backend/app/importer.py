@@ -21,6 +21,7 @@ class ExtractedPage:
     heading: str
     summary: str
     image_path: Path
+    text: str = ""
 
 
 def run_command(args: list[str], error_message: str, timeout: int = 120) -> str:
@@ -84,9 +85,7 @@ def extract_creator_from_filename(filename: str) -> str | None:
     return None
 
 
-def extract_pages(
-    source_path: Path, source_format: str, workspace: Path
-) -> tuple[list[ExtractedPage], str, str | None]:
+def convert_to_pdf(source_path: Path, source_format: str, workspace: Path) -> Path:
     pdf_path = source_path
     if source_format == "pptx":
         profile = (workspace / "libreoffice-profile").as_uri()
@@ -108,7 +107,22 @@ def extract_pages(
             raise ImportFailure("PPTXをPDFに変換できませんでした")
     elif source_format != "pdf":
         raise ImportFailure("対応していないファイル形式です")
+    return pdf_path
 
+
+def extract_full_texts(pdf_path: Path) -> list[str]:
+    """Return the text of every page in reading order, without its layout."""
+    text = run_command(
+        ["pdftotext", "-enc", "UTF-8", str(pdf_path), "-"],
+        "PDFからテキストを取得できませんでした",
+    )
+    return [page.strip() for page in text.split("\f")]
+
+
+def extract_pages(
+    source_path: Path, source_format: str, workspace: Path
+) -> tuple[list[ExtractedPage], str, str | None]:
+    pdf_path = convert_to_pdf(source_path, source_format, workspace)
     info = run_command(
         ["pdfinfo", str(pdf_path)], "PDFのページ数を取得できませんでした"
     )
@@ -145,6 +159,7 @@ def extract_pages(
         preview_paths[page_number] = image_path
 
     text_pages = text.split("\f")
+    full_texts = extract_full_texts(pdf_path)
     pages = []
     for page_number in range(1, page_count + 1):
         lines = [
@@ -158,6 +173,8 @@ def extract_pages(
                 heading=lines[0][:120] if lines else "",
                 summary=" ".join(lines[1:])[:300],
                 image_path=preview_paths[page_number],
+                # A damaged page may be missing from the extracted text.
+                text="".join(full_texts[page_number - 1:page_number]),
             )
         )
     try:
