@@ -97,6 +97,8 @@ class DocumentDetail(DocumentSummary):
     creatorCandidate: str | None = None
     creatorCandidateSource: Literal["cover", "filename"] | None = None
     titleConfirmed: bool = False
+    # Fields that a member saved, even as empty: they are not guessed again.
+    reviewedFields: list[str] = Field(default_factory=list)
     origin: DocumentOrigin = Field(default_factory=DocumentOrigin)
 
 
@@ -116,6 +118,7 @@ class PageSummary(BaseModel):
 
 class Page(PageSummary):
     document: DocumentDetail
+    slideRoleReviewed: bool = False
 
 
 class PageSummaryList(BaseModel):
@@ -201,7 +204,7 @@ def read_pages() -> dict[str, Page]:
 def with_role_candidate(page: Page, **changes: DocumentDetail) -> Page:
     candidate = (
         infer_slide_role(page.heading, page.pageNumber)
-        if page.slideRole is None else None
+        if page.slideRole is None and not page.slideRoleReviewed else None
     )
     return page.model_copy(update={"slideRoleCandidate": candidate, **changes})
 
@@ -237,16 +240,20 @@ def author_candidates(candidate: str | None, filename: str) -> list[str]:
 
 def with_candidates(detail: DocumentDetail) -> DocumentDetail:
     folders = tuple(detail.folderPath)
+    reviewed = detail.reviewedFields
     return detail.model_copy(update={
-        "authorCandidates": [] if detail.authors else author_candidates(
-            detail.creatorCandidate, detail.fileName
+        "authorCandidates": (
+            author_candidates(detail.creatorCandidate, detail.fileName)
+            if not detail.authors and "authors" not in reviewed else []
         ),
         "categoryCandidate": (
-            infer_category(folders) if detail.category is None else None
+            infer_category(folders)
+            if detail.category is None and "category" not in reviewed else None
         ),
         "presentationYearCandidate": (
             infer_presentation_year(detail.fileName, folders)
-            if detail.presentationYear is None else None
+            if detail.presentationYear is None and "presentationYear" not in reviewed
+            else None
         ),
     })
 
@@ -421,10 +428,12 @@ def get_page(pageId: str):
     document = read_documents().get(page.documentId, {})
     cover_heading = page.document.coverHeading
     # A confirmed creator replaces the inferred one.
-    confirmed = bool(page.document.authors)
+    confirmed = bool(
+        page.document.authors or "authors" in page.document.reviewedFields
+    )
     creator_candidate = None if confirmed else page.document.creatorCandidate
     creator_source = None if confirmed else page.document.creatorCandidateSource
-    if not cover_heading or (not creator_candidate and not page.document.authors):
+    if not cover_heading or (not creator_candidate and not confirmed):
         source_path = Path(document.get("savedPath", "")).resolve()
         if (
             source_path.is_relative_to(UPLOAD_DIR.resolve())
@@ -442,7 +451,7 @@ def get_page(pageId: str):
             cover_creator = None
     else:
         cover_creator = None
-    if not creator_candidate and not page.document.authors:
+    if not creator_candidate and not confirmed:
         creator_candidate = cover_creator or extract_creator_from_filename(
             document.get("fileName", "")
         )

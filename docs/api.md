@@ -157,7 +157,7 @@ Backendは登録したPDF/PPTXをページ画像とテキストに変換し、�
 | `PATCH /api/documents/{documentId}/metadata` | `title`, `authors`, `category`, `presentationYear` の一部 | `200` と更新後の資料情報 |
 | `PATCH /api/pages/{pageId}/metadata` | `slideRole` | `200` と更新後の `Page` |
 
-省略した項目は変更しない。`category`・`presentationYear`・`slideRole` の `null` は未設定に戻し、`authors: []` は作成者を空にする。`title` を送ると `titleConfirmed` を `true` にする。空のタイトル、空または重複した作成者は `400`、範囲外の値と未知の項目は `422`、解析が完了していない資料と存在しないIDは `404` とする。更新はメタデータロック内で読み取り・変更・保存を行う。元フォルダと `origin` は変更できない。
+省略した項目は変更しない。`category`・`presentationYear`・`slideRole` の `null` は未設定に戻し、`authors: []` は作成者を空にする。送った項目は、空にした場合も確認済みとして `reviewedFields`（役割は `slideRoleReviewed`）に記録し、以後は推定値を返さない。`title` を送ると `titleConfirmed` を `true` にする。空のタイトル、空または重複した作成者は `400`、範囲外の値と未知の項目は `422`、解析が完了していない資料と存在しないIDは `404` とする。更新はメタデータロック内で読み取り・変更・保存を行う。元フォルダと `origin` は変更できない。
 
 ## Driveからの一括取り込み（実装済み）
 

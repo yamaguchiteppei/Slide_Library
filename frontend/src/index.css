@@ -233,7 +233,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .card-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
 .card-tag { padding: 2px 8px; border: 1px solid var(--visual-line); border-radius: 999px; background: var(--visual-bg); color: var(--visual-accent); font-size: 11px; line-height: 1.4; }
 .card-tag--role { border-color: var(--visual-accent); background: var(--visual-accent); color: #fff; }
-.card-tag--role-candidate { border-style: dashed; border-color: var(--visual-accent); background: var(--visual-bg); color: var(--visual-accent); }
 .load-more {
   display: block;
   margin: 46px auto 0;
@@ -320,7 +319,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .detail-page-number { margin-right: 6px; color: var(--visual-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .detail-tag { padding: 3px 9px; border: 1px solid var(--visual-line); border-radius: 999px; background: var(--visual-bg); color: var(--visual-ink); font-size: 12px; line-height: 1.4; }
 .detail-tag--role { border-color: var(--visual-accent); background: var(--visual-accent); color: #fff; }
-.detail-tag--role-candidate { border-style: dashed; border-color: var(--visual-accent); background: var(--visual-bg); color: var(--visual-accent); }
 .detail-visual { min-width: 0; padding: 16px clamp(18px, 2.5vw, 28px) 0; }
 .detail-artwork {
   aspect-ratio: 16 / 9;
@@ -490,8 +488,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .drive-picker li button { width: 100%; text-align: left; overflow-wrap: anywhere; }
 
 .filter-field { min-width: 0; }
-.filter-check { display: flex; align-items: center; gap: 7px; margin: -4px 0 4px; padding-left: 10px; color: var(--visual-muted); font-size: 12px; line-height: 1.4; }
-.filter-check input { margin: 0; }
 .filter-search { width: 100%; height: 32px; margin-top: 6px; padding: 0 10px; border: 1px solid var(--visual-line); background: var(--visual-paper); color: var(--visual-ink); font-size: 12px; }
 .filter-error { margin: 6px 0 0; color: #843d3d; font-size: 12px; }
 .filter-error button { padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; }
@@ -522,6 +518,3 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .tag-conflict p { margin: 4px 0 11px; }
 .tag-conflict dl { margin-bottom: 13px; }
 .tag-conflict .metadata-actions { flex-wrap: wrap; }
-.candidate-confirmation { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 14px; color: var(--visual-muted); font-size: 12px; }
-.candidate-confirmation .download-error { flex-basis: 100%; }
-.detail-group dd .detail-tag { margin-left: 4px; padding: 1px 7px; font-size: 11px; }

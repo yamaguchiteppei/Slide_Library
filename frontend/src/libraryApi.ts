@@ -5,7 +5,7 @@ export type DocumentSummary = {
   folderPath: string[]
   category?: string | null
   presentationYear?: number | null
-  /** Guesses, sent only while the confirmed value above is missing. */
+  /** Guesses, sent only while nobody has saved the value above. */
   authorCandidates?: string[]
   categoryCandidate?: string | null
   presentationYearCandidate?: number | null
@@ -54,11 +54,9 @@ export type SearchFilters = {
   category: string
   presentationYear: string
   slideRole: string
-  /** '1' leaves out values that are only inferred. */
-  confirmed: string
 }
 export type FacetField = 'authors' | 'tags' | 'folders' | 'categories' | 'presentationYears' | 'slideRoles'
-export type FacetList = { items: { value: string | number; count: number; inferred: number }[]; total: number }
+export type FacetList = { items: { value: string | number; count: number }[]; total: number }
 
 export class ApiError extends Error {
   status: number
@@ -117,20 +115,19 @@ export function getDocumentStatus(id: string, signal: AbortSignal): Promise<Docu
   return json(`/api/documents/${encodeURIComponent(id)}`, { signal })
 }
 
-function searchConditions({ confirmed, presentationYear, ...rest }: SearchFilters) {
+function searchConditions({ presentationYear, ...rest }: SearchFilters) {
   return {
     ...Object.fromEntries(Object.entries(rest).filter(([, value]) => value)),
     ...(presentationYear ? { presentationYear: Number(presentationYear) } : {}),
-    includeCandidates: !confirmed,
+    includeCandidates: true,
   }
 }
 
 export function getFacets(
-  field: FacetField, search: string, includeCandidates: boolean, signal: AbortSignal,
+  field: FacetField, search: string, signal: AbortSignal,
 ): Promise<FacetList> {
-  const params = new URLSearchParams({ field, limit: '100' })
+  const params = new URLSearchParams({ field, limit: '100', includeCandidates: 'true' })
   if (search.trim()) params.set('q', search.trim())
-  if (includeCandidates) params.set('includeCandidates', 'true')
   return json(`/api/search/facets?${params}`, { signal })
 }
 
