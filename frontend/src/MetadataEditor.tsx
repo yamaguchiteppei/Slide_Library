@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { updateDocumentMetadata, updateSlideRole, type DocumentDetail, type DocumentMetadata, type Page } from './libraryApi'
-import { categoryLabels, maxYear, minYear, roleLabels, splitLines, yearFromFilename } from './metadata'
+import { categoryLabels, maxYear, minYear, roleLabels, splitLines } from './metadata'
 
 function useSave() {
   const [saving, setSaving] = useState(false)
@@ -33,8 +33,7 @@ export function DocumentEditor({ documentInfo, onSaved, onCancel }: {
   const [category, setCategory] = useState(documentInfo.category ?? '')
   const [year, setYear] = useState(documentInfo.presentationYear?.toString() ?? '')
   const { saving, error, save } = useSave()
-  const suggestedYear = yearFromFilename(documentInfo.fileName)
-  const candidate = documentInfo.creatorCandidate
+  const { authorCandidates = [], categoryCandidate, presentationYearCandidate } = documentInfo
   const cover = documentInfo.coverHeading
 
   const submit = (event: FormEvent) => {
@@ -53,15 +52,36 @@ export function DocumentEditor({ documentInfo, onSaved, onCancel }: {
     <label className="registration-field"><span>資料タイトル <b>必須</b></span><input value={title} required maxLength={500} autoFocus disabled={saving} onChange={(event) => setTitle(event.target.value)} /></label>
     {cover && cover !== title && <button type="button" className="metadata-suggestion" disabled={saving} onClick={() => setTitle(cover)}>表紙の見出し「{cover}」を使う</button>}
     <label className="registration-field"><span>作成者</span><textarea value={authors} rows={2} disabled={saving} placeholder="1行に1人ずつ入力" onChange={(event) => setAuthors(event.target.value)} /></label>
-    {candidate && !authors.trim() && <button type="button" className="metadata-suggestion" disabled={saving} onClick={() => setAuthors(candidate)}>候補「{candidate}」を使う</button>}
+    {authorCandidates.length > 0 && !authors.trim() && <button type="button" className="metadata-suggestion" disabled={saving} onClick={() => setAuthors(authorCandidates.join('\n'))}>推定「{authorCandidates.join('、')}」を使う</button>}
     <div className="metadata-row">
       <label className="registration-field"><span>資料区分</span><select value={category} disabled={saving} onChange={(event) => setCategory(event.target.value)}><option value="">未設定</option>{Object.entries(categoryLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       <label className="registration-field"><span>発表年</span><input type="number" min={minYear} max={maxYear} step={1} value={year} disabled={saving} placeholder="未設定" onChange={(event) => setYear(event.target.value)} /></label>
     </div>
-    {suggestedYear && !year && <button type="button" className="metadata-suggestion" disabled={saving} onClick={() => setYear(suggestedYear.year)}>ファイル名の「{suggestedYear.text}」から{suggestedYear.year}年を使う</button>}
+    {categoryCandidate && !category && <button type="button" className="metadata-suggestion" disabled={saving} onClick={() => setCategory(categoryCandidate)}>推定「{categoryLabels[categoryCandidate] ?? categoryCandidate}」を使う</button>}
+    {presentationYearCandidate && !year && <button type="button" className="metadata-suggestion" disabled={saving} onClick={() => setYear(String(presentationYearCandidate))}>推定「{presentationYearCandidate}年」を使う</button>}
     {error && <p className="download-error" role="alert">{error}</p>}
     <div className="metadata-actions"><button type="button" disabled={saving} onClick={onCancel}>キャンセル</button><button type="submit" className="metadata-save" disabled={saving}>{saving ? '保存中…' : '保存する'}</button></div>
   </form>
+}
+
+/** Accepts every guess about the document at once. */
+export function CandidateConfirmation({ documentInfo, onSaved }: {
+  documentInfo: DocumentDetail
+  onSaved: (document: DocumentDetail) => void
+}) {
+  const { saving, error, save } = useSave()
+  const { authorCandidates = [], categoryCandidate, presentationYearCandidate } = documentInfo
+  const changes: Partial<DocumentMetadata> = {
+    ...(authorCandidates.length > 0 ? { authors: authorCandidates } : {}),
+    ...(categoryCandidate ? { category: categoryCandidate } : {}),
+    ...(presentationYearCandidate ? { presentationYear: presentationYearCandidate } : {}),
+  }
+  if (Object.keys(changes).length === 0) return null
+  return <div className="candidate-confirmation">
+    <button type="button" className="metadata-suggestion" disabled={saving} onClick={() => void save(async (signal) => { onSaved(await updateDocumentMetadata(documentInfo.id, changes, signal)) })}>{saving ? '保存中…' : '推定どおりに確定する'}</button>
+    <span>違う場合は「編集」で直せます。</span>
+    {error && <p className="download-error" role="alert">{error}</p>}
+  </div>
 }
 
 export function RoleEditor({ page, onSaved }: { page: Page; onSaved: (page: Page) => void }) {

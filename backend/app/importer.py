@@ -70,10 +70,15 @@ def extract_cover_heading(pdf_path: Path) -> str:
 
 
 def extract_creator_from_cover(text: str) -> str | None:
-    match = re.search(r"(?:発表者|作成者)\s*[：:]\s*([^\n]+)", text)
+    match = re.search(
+        r"(?:発表者|作成者|報告者|担当者?|氏名)\s*[：:]\s*([^\n]+)"
+        r"|^[ \t\u3000]*(?:発表者|作成者|報告者)[ \t\u3000]+([^\n]+)"
+        r"|\b(?:presenter|speaker|presented by)\s*[：:]?\s*([^\n]+)",
+        text, re.IGNORECASE | re.MULTILINE,
+    )
     if match is None:
         return None
-    candidate = match.group(1).strip()
+    candidate = next(group for group in match.groups() if group).strip()
     return candidate[:80] if candidate else None
 
 

@@ -96,7 +96,7 @@ def test_role_filter_separates_confirmed_and_candidate(client) -> None:
     _, (background, figure) = upload(client)
     assert background["slideRoleCandidate"] == "background"
     assert found(client, slideRole="background") == set()
-    with_candidates = {"slideRole": "background", "includeRoleCandidates": True}
+    with_candidates = {"slideRole": "background", "includeCandidates": True}
     assert found(client, **with_candidates) == {background["id"]}
 
     # Confirming another role replaces the candidate.
@@ -112,7 +112,7 @@ def test_role_filter_separates_confirmed_and_candidate(client) -> None:
     client.patch(f"/api/pages/{background['id']}/metadata", json={"slideRole": None})
     assert found(client, **with_candidates) == {background["id"]}
     assert facets(client, "slideRoles") == []
-    assert facets(client, "slideRoles", includeRoleCandidates=True) == [
+    assert facets(client, "slideRoles", includeCandidates=True) == [
         ("background", 1)
     ]
     assert figure["slideRoleCandidate"] is None

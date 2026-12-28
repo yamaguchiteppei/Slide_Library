@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -64,6 +64,20 @@ def stored_page_ids(path: Path) -> set[str]:
         return set()
     with connect(path) as db:
         return {row[0] for row in db.execute("SELECT page_id FROM page_texts")}
+
+
+def texts_of(path: Path, page_ids: Iterable[str]) -> dict[str, str]:
+    if not path.exists():
+        return {}
+    with connect(path) as db:
+        rows = (
+            db.execute(
+                "SELECT page_id, extracted_text FROM page_texts WHERE page_id = ?",
+                (page_id,),
+            ).fetchone()
+            for page_id in page_ids
+        )
+        return dict(row for row in rows if row)
 
 
 def pages_containing(path: Path, term: str) -> set[str]:

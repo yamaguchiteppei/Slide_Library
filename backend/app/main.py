@@ -11,6 +11,7 @@ from app.metadata_api import router as metadata_router
 from app.slide_library_api import (
     backfill_document_text,
     documents_without_text,
+    infer_missing_creators,
     process_document,
     read_documents,
 )
@@ -52,6 +53,7 @@ async def lifespan(_app: FastAPI):
         try:
             for document_id in await asyncio.to_thread(documents_without_text):
                 await asyncio.to_thread(backfill_document_text, document_id)
+            await asyncio.to_thread(infer_missing_creators)
         except Exception:
             logger.exception("Failed to extract the text of existing documents")
 
