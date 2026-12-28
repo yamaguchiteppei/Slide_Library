@@ -38,7 +38,8 @@ export type PageSummary = {
 }
 
 export type Page = Omit<PageSummary, 'document'> & { document: DocumentDetail }
-type PageList = { items: PageSummary[]; total: number; limit: number; offset: number }
+export type DocumentMatch = { document: DocumentSummary; page: PageSummary; matchedPages: number }
+export type ResultList<T> = { items: T[]; total: number }
 
 /** Empty strings mean "no condition"; every value is also a URL parameter. */
 export type SearchFilters = {
@@ -111,22 +112,6 @@ export function getDocumentStatus(id: string, signal: AbortSignal): Promise<Docu
   return json(`/api/documents/${encodeURIComponent(id)}`, { signal })
 }
 
-async function collectPages(
-  path: (offset: number) => string,
-  init: (offset: number) => RequestInit,
-): Promise<PageSummary[]> {
-  const items: PageSummary[] = []
-  while (true) {
-    const result = await json<PageList>(path(items.length), init(items.length))
-    items.push(...result.items)
-    if (result.items.length === 0 || items.length >= result.total) return items
-  }
-}
-
-export function hasConditions(filters: SearchFilters) {
-  return Object.entries(filters).some(([key, value]) => key !== 'confirmedRole' && value)
-}
-
 function searchConditions({ confirmedRole, presentationYear, ...rest }: SearchFilters) {
   return {
     ...Object.fromEntries(Object.entries(rest).filter(([, value]) => value)),
@@ -160,45 +145,38 @@ export function updateSlideRole(id: string, slideRole: string | null, signal: Ab
   return patch(`/api/pages/${encodeURIComponent(id)}/metadata`, { slideRole }, signal)
 }
 
-export function searchPages(
-  query: string,
-  filters: SearchFilters,
-  signal: AbortSignal,
-): Promise<PageSummary[]> {
-  if (!query.trim() && !hasConditions(filters)) {
-    return collectPages(
-      (offset) => `/api/pages?limit=100&offset=${offset}`,
-      () => ({ signal }),
-    )
-  }
-  return collectPages(
-    () => '/api/pages/search',
-    (offset) => ({
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        query: query.trim(),
-        filters: searchConditions(filters),
-        limit: 100,
-        offset,
-      }),
-      signal,
-    }),
-  )
+function search<T>(
+  kind: 'pages' | 'documents', query: string, filters: SearchFilters, offset: number, limit: number, signal: AbortSignal,
+): Promise<ResultList<T>> {
+  return json(`/api/${kind}/search`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query: query.trim(), filters: searchConditions(filters), limit, offset }),
+    signal,
+  })
+}
+
+export function searchPages(query: string, filters: SearchFilters, offset: number, limit: number, signal: AbortSignal) {
+  return search<PageSummary>('pages', query, filters, offset, limit, signal)
+}
+
+export function searchDocuments(query: string, filters: SearchFilters, offset: number, limit: number, signal: AbortSignal) {
+  return search<DocumentMatch>('documents', query, filters, offset, limit, signal)
 }
 
 export function getPage(id: string, signal: AbortSignal): Promise<Page> {
   return json<Page>(`/api/pages/${encodeURIComponent(id)}`, { signal })
 }
 
-export function getDocumentPages(
-  documentId: string,
-  signal: AbortSignal,
-): Promise<PageSummary[]> {
-  return collectPages(
-    (offset) => `/api/documents/${encodeURIComponent(documentId)}/pages?limit=100&offset=${offset}`,
-    () => ({ signal }),
-  )
+export async function getDocumentPages(documentId: string, signal: AbortSignal): Promise<PageSummary[]> {
+  const items: PageSummary[] = []
+  while (true) {
+    const result = await json<ResultList<PageSummary>>(
+      `/api/documents/${encodeURIComponent(documentId)}/pages?limit=100&offset=${items.length}`, { signal },
+    )
+    items.push(...result.items)
+    if (result.items.length === 0 || items.length >= result.total) return items
+  }
 }
 
 function safeDownloadName(name: string) {

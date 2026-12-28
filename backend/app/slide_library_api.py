@@ -10,6 +10,7 @@ import os
 import shutil
 import tempfile
 import uuid
+from collections.abc import Iterable
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
@@ -114,6 +115,19 @@ class PageSummaryList(BaseModel):
     offset: int
 
 
+class DocumentMatch(BaseModel):
+    document: DocumentSummary
+    page: PageSummary  # The first matching page, shown as the cover image.
+    matchedPages: int
+
+
+class DocumentMatchList(BaseModel):
+    items: list[DocumentMatch]
+    total: int
+    limit: int
+    offset: int
+
+
 class SearchFilters(BaseModel):
     tag: str | None = None
     folderPath: str | None = None
@@ -155,22 +169,30 @@ def text_database() -> Path:
     return DATA_DIR / "page-text.sqlite3"
 
 
+@lru_cache(maxsize=1)
+def parse_pages(path: Path, _inode: int, _modified: int, _size: int) -> dict[str, Page]:
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    return {page_id: Page.model_validate(value) for page_id, value in stored.items()}
+
+
 def read_pages() -> dict[str, Page]:
+    """Return a new dict of shared pages: replace a page, never modify it."""
     pages = dict(PAGES)
     if PAGE_METADATA_FILE.exists():
-        stored = json.loads(PAGE_METADATA_FILE.read_text(encoding="utf-8"))
-        pages.update(
-            {page_id: Page.model_validate(value) for page_id, value in stored.items()}
-        )
+        # write_json() replaces the file, so another process's change is noticed.
+        stat = PAGE_METADATA_FILE.stat()
+        pages.update(parse_pages(
+            PAGE_METADATA_FILE, stat.st_ino, stat.st_mtime_ns, stat.st_size
+        ))
     return pages
 
 
-def with_role_candidate(page: Page) -> Page:
+def with_role_candidate(page: Page, **changes: DocumentDetail) -> Page:
     candidate = (
         infer_slide_role(page.heading, page.pageNumber)
         if page.slideRole is None else None
     )
-    return page.model_copy(update={"slideRoleCandidate": candidate})
+    return page.model_copy(update={"slideRoleCandidate": candidate, **changes})
 
 
 def effective_role(page: Page, include_candidate: bool) -> SlideRole | None:
@@ -196,18 +218,23 @@ def document_detail(
     return DocumentDetail.model_validate(stored)
 
 
-def visible_pages() -> dict[str, Page]:
+def visible_page(page_id: str) -> Page | None:
+    page = read_pages().get(page_id)
+    return visible_pages({page_id: page}).get(page_id) if page else None
+
+
+def visible_pages(pages: dict[str, Page] | None = None) -> dict[str, Page]:
     documents = read_documents()
     details: dict[str, DocumentDetail] = {}
     ready = {}
-    for page_id, page in read_pages().items():
+    for page_id, page in (read_pages() if pages is None else pages).items():
         document = documents.get(page.documentId, {})
         if document.get("status") != "ready":
             continue
         if page.documentId not in details:
             details[page.documentId] = document_detail(document, page.document)
-        ready[page_id] = with_role_candidate(page).model_copy(
-            update={"document": details[page.documentId]}
+        ready[page_id] = with_role_candidate(
+            page, document=details[page.documentId]
         )
     return ready
 
@@ -224,10 +251,20 @@ def to_summary(page: Page) -> PageSummary:
     return PageSummary.model_validate(page.model_dump())
 
 
+def in_reading_order(pages: Iterable[Page]) -> list[Page]:
+    """Order by document title, then by page, with IDs to keep paging stable."""
+    titles: dict[str, str] = {}
+    for page in pages:
+        if page.documentId not in titles:
+            titles[page.documentId] = page_text.normalize(page.document.title)
+    return sorted(pages, key=lambda page: (
+        titles[page.documentId], page.documentId, page.pageNumber, page.id
+    ))
+
+
 def list_result(
     pages: list[Page], limit: int, offset: int
 ) -> PageSummaryList:
-    pages = sorted(pages, key=lambda p: p.id)
     return PageSummaryList(
         items=[to_summary(p) for p in pages[offset:offset + limit]],
         total=len(pages),
@@ -242,12 +279,37 @@ def list_pages(
     offset: int = Query(0),
 ):
     validate_pagination(limit, offset)
-    return list_result(list(visible_pages().values()), limit, offset)
+    return list_result(in_reading_order(visible_pages().values()), limit, offset)
 
 
 @router.post("/pages/search", response_model=PageSummaryList)
 def search_pages(request: SearchRequest):
     validate_pagination(request.limit, request.offset)
+    return list_result(matching_pages(request), request.limit, request.offset)
+
+
+@router.post("/documents/search", response_model=DocumentMatchList)
+def search_documents(request: SearchRequest):
+    """Group the matching pages by document, so that paging counts documents."""
+    validate_pagination(request.limit, request.offset)
+    groups: dict[str, list[Page]] = {}
+    for page in matching_pages(request):
+        groups.setdefault(page.documentId, []).append(page)
+    selected = list(groups.values())[request.offset:request.offset + request.limit]
+    return DocumentMatchList(
+        items=[
+            DocumentMatch(
+                document=to_summary(pages[0]).document,
+                page=to_summary(pages[0]),
+                matchedPages=len(pages),
+            )
+            for pages in selected
+        ],
+        total=len(groups), limit=request.limit, offset=request.offset,
+    )
+
+
+def matching_pages(request: SearchRequest) -> list[Page]:
     matched = []
     terms = page_text.normalize(request.query).split()
     text_hits = {
@@ -297,12 +359,12 @@ def search_pages(request: SearchRequest):
 
         matched.append(page)
 
-    return list_result(matched, request.limit, request.offset)
+    return in_reading_order(matched)
 
 
 @router.get("/pages/{pageId}", response_model=Page)
 def get_page(pageId: str):
-    page = visible_pages().get(pageId)
+    page = visible_page(pageId)
     if page is None:
         raise HTTPException(status_code=404, detail="Page not found")
     document = read_documents().get(page.documentId, {})
@@ -387,7 +449,7 @@ def cached_cover_metadata(
     },
 )
 def get_page_preview(pageId: str) -> FileResponse:
-    page = visible_pages().get(pageId)
+    page = visible_page(pageId)
     if page is None:
         raise HTTPException(status_code=404, detail="Page not found")
 
@@ -414,12 +476,12 @@ def update_tags(pageId: str, request: TagsRequest):
 
 def update_page(page_id: str, changes: dict) -> Page:
     with PAGES_LOCK, metadata_file_lock():
-        if page_id not in visible_pages():
+        if visible_page(page_id) is None:
             raise HTTPException(status_code=404, detail="Page not found")
         pages = read_pages()
         pages[page_id] = pages[page_id].model_copy(update=changes)
         write_pages(pages)
-        return visible_pages()[page_id]
+        return visible_pages({page_id: pages[page_id]})[page_id]
 
 
 def read_documents() -> dict:
