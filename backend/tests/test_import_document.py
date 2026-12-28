@@ -109,7 +109,7 @@ def test_registered_document_has_persistent_pages_and_previews(
     assert [page["id"] for page in combined["items"]] == [page_id]
 
     tags = another_client.put(
-        f"/api/pages/{page_id}/tags", json={"tags": ["背景"]}
+        f"/api/pages/{page_id}/tags", json={"tags": ["背景"], "revision": 0}
     )
     assert tags.status_code == 200
     assert tags.json()["slideRoleCandidate"] == "background"

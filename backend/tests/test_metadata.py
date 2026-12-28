@@ -141,7 +141,9 @@ def test_corrections_apply_to_search_and_every_response(client) -> None:
     assert len(found(client, "正しい題名")) == 2
     assert found(client, "仮の題名") == set()
     assert len(found(client, author="山口", presentationYear=2024)) == 2
-    tagged = client.put(f"/api/pages/{page_id}/tags", json={"tags": ["LLM"]}).json()
+    tagged = client.put(
+        f"/api/pages/{page_id}/tags", json={"tags": ["LLM"], "revision": 0}
+    ).json()
     assert tagged["document"]["title"] == "正しい題名"
 
     cleared = client.patch(path, json={"category": None, "authors": []}).json()

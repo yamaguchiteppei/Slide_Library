@@ -33,6 +33,7 @@ export type PageSummary = {
   slideRole?: string | null
   slideRoleCandidate?: string | null
   tags: string[]
+  revision: number
   previewUrl: string | null
   document: DocumentSummary
 }
@@ -139,6 +140,13 @@ export function updateDocumentMetadata(
   id: string, changes: Partial<DocumentMetadata>, signal: AbortSignal,
 ): Promise<DocumentDetail> {
   return patch(`/api/documents/${encodeURIComponent(id)}/metadata`, changes, signal)
+}
+
+/** Fails with status 409 if the page changed after the given revision. */
+export function updateTags(id: string, tags: string[], revision: number, signal: AbortSignal): Promise<Page> {
+  return json(`/api/pages/${encodeURIComponent(id)}/tags`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tags, revision }), signal,
+  })
 }
 
 export function updateSlideRole(id: string, slideRole: string | null, signal: AbortSignal): Promise<Page> {

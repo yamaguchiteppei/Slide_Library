@@ -5,13 +5,13 @@
 | 単位 | 主な項目 | 説明 |
 | --- | --- | --- |
 | 資料 `Document` | `id`, `title`, `titleConfirmed`, `authors[]`, `category`, `presentationYear`, `fileName`, `format`, `folderPath[]`, `origin` | 元ファイルと全ページに共通する情報 |
-| ページ `Page` | `id`, `documentId`, `pageNumber`, `heading`, `summary`, `tags[]`, `previewUrl`, `slideRole`, `slideRoleCandidate` | 検索結果・詳細表示の単位。API応答では `document` に資料情報も含める |
+| ページ `Page` | `id`, `documentId`, `pageNumber`, `heading`, `summary`, `tags[]`, `revision`, `previewUrl`, `slideRole`, `slideRoleCandidate` | 検索結果・詳細表示の単位。API応答では `document` に資料情報も含める |
 
 `Document.id` は登録したPDF/PPTXの資料全体のID、`Page.id` は1ページのIDとする。どちらもファイル名やページ番号から作らない安定した識別子とする。`Page.documentId` で資料全体に紐づけ、`pageNumber` はその資料内で1始まりとする。`format` は `pdf` または `pptx`。著者が不明なら空配列、見出し・概要が不明なら空文字列を使う。著者は資料に、内容を表すタグはページに付ける。ページの主な役割は `slideRole` で扱う。著者フィルタは `authors[]` 内の名前との完全一致で資料に属するページを絞り込む。
 
 画面では既存APIの `authors[]` をスライド資料の「作成者」と表示する。論文読み会で紹介する論文の著者とは分ける。表紙の `coverHeading` はPDFの先頭ページで最も大きい文字ブロックから抽出した候補で、ページごとの `heading` と区別する。抽出できない場合は `null` とし、画面は資料の `title` に戻す。文字サイズによる推定なので、将来は確認・修正可能な資料タイトルと抽出候補を分けて管理する。`authors[]` が空のときは表紙の「発表者」「作成者」表記、次にファイル名の括弧から `creatorCandidate` を得て「作成者候補」と表示する。推定候補を確認済みの `authors[]` へ自動的に書き込まない。
 
-ページは `documentId` で資料に紐づく。APIの `Page` 応答には、資料情報を `document` として含め、`document.id` と `documentId` を一致させる。一覧・検索では候補選択用の `PageSummary` を返す。取込直後のページのタグは空配列とし、後からページ単位で付与・修正する。
+ページは `documentId` で資料に紐づく。APIの `Page` 応答には、資料情報を `document` として含め、`document.id` と `documentId` を一致させる。一覧・検索では候補選択用の `PageSummary` を返す。取込直後のページのタグは空配列とし、後からページ単位で付与・修正する。`revision` は更新の競合を検出するための版番号で、既存データは `0` として読む。
 
 メタデータは用途に応じて次の3種類に整理する。
 
