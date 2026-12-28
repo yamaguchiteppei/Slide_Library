@@ -488,3 +488,23 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .drive-picker ul { list-style: none; padding: 0; max-height: 22rem; overflow-y: auto; }
 .drive-picker li { margin: .5rem 0; }
 .drive-picker li button { width: 100%; text-align: left; overflow-wrap: anywhere; }
+
+.filter-field { min-width: 0; }
+.filter-check { display: flex; align-items: center; gap: 7px; margin: -4px 0 4px; padding-left: 10px; color: var(--visual-muted); font-size: 12px; line-height: 1.4; }
+.filter-check input { margin: 0; }
+.filter-search { width: 100%; height: 32px; margin-top: 6px; padding: 0 10px; border: 1px solid var(--visual-line); background: var(--visual-paper); color: var(--visual-ink); font-size: 12px; }
+.filter-error { margin: 6px 0 0; color: #843d3d; font-size: 12px; }
+.filter-error button { padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; }
+.detail-group-heading { display: flex; align-items: baseline; justify-content: space-between; }
+.detail-group-heading button, .metadata-actions button { padding: 6px 13px; border: 1px solid var(--visual-line); background: var(--visual-paper); color: var(--visual-ink); font-size: 12px; }
+.metadata-form { display: flex; flex-direction: column; align-items: stretch; gap: 14px; }
+.metadata-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.metadata-suggestion { align-self: flex-start; padding: 5px 10px; border: 1px dashed var(--visual-accent); background: var(--visual-bg); color: var(--visual-accent); text-align: left; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.metadata-form > .metadata-suggestion { margin-top: -8px; }
+.metadata-actions { display: flex; justify-content: flex-end; gap: 9px; }
+.metadata-actions .metadata-save { border-color: var(--visual-accent); background: var(--visual-accent); color: #fff; }
+.role-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 13px; font-size: 13px; }
+.role-editor label { display: flex; align-items: center; gap: 13px; color: var(--visual-muted); }
+.role-editor select { height: 34px; padding: 0 9px; border: 1px solid var(--visual-line); background: var(--visual-paper); color: var(--visual-ink); font-size: 13px; }
+.role-editor .download-error { flex-basis: 100%; }
+@media (max-width: 480px) { .metadata-row { grid-template-columns: 1fr; } }

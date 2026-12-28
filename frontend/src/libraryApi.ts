@@ -3,6 +3,8 @@ export type DocumentSummary = {
   title: string
   authors: string[]
   folderPath: string[]
+  category?: string | null
+  presentationYear?: number | null
 }
 
 export type DocumentDetail = DocumentSummary & {
@@ -11,6 +13,15 @@ export type DocumentDetail = DocumentSummary & {
   coverHeading?: string | null
   creatorCandidate?: string | null
   creatorCandidateSource?: 'cover' | 'filename' | null
+  titleConfirmed?: boolean
+  origin?: { kind: 'upload' | 'google_drive' }
+}
+
+export type DocumentMetadata = {
+  title: string
+  authors: string[]
+  category: string | null
+  presentationYear: number | null
 }
 
 export type PageSummary = {
@@ -28,7 +39,20 @@ export type PageSummary = {
 
 export type Page = Omit<PageSummary, 'document'> & { document: DocumentDetail }
 type PageList = { items: PageSummary[]; total: number; limit: number; offset: number }
-export type SearchFilters = { tag: string; folderPath: string; author: string }
+
+/** Empty strings mean "no condition"; every value is also a URL parameter. */
+export type SearchFilters = {
+  tag: string
+  folderPath: string
+  author: string
+  category: string
+  presentationYear: string
+  slideRole: string
+  /** '1' leaves out roles that are only inferred from headings. */
+  confirmedRole: string
+}
+export type FacetField = 'authors' | 'tags' | 'folders' | 'categories' | 'presentationYears' | 'slideRoles'
+export type FacetList = { items: { value: string | number; count: number }[]; total: number }
 
 export class ApiError extends Error {
   status: number
@@ -69,13 +93,15 @@ export type DocumentStatus = {
 }
 
 export function registerDocument(
-  details: { file: File; title: string; authors: string[]; folderPath: string[]; requestId: string },
+  details: { file: File; title: string; authors: string[]; folderPath: string[]; category: string; presentationYear: string; requestId: string },
   signal: AbortSignal,
 ): Promise<{ id: string; status: 'pending' }> {
   const body = new FormData()
   body.append('file', details.file)
   body.append('title', details.title)
   body.append('requestId', details.requestId)
+  if (details.category) body.append('category', details.category)
+  if (details.presentationYear) body.append('presentationYear', details.presentationYear)
   details.authors.forEach((author) => body.append('authors', author))
   details.folderPath.forEach((folder) => body.append('folderPath', folder))
   return json('/api/documents', { method: 'POST', body, signal }, 60_000)
@@ -97,12 +123,49 @@ async function collectPages(
   }
 }
 
+export function hasConditions(filters: SearchFilters) {
+  return Object.entries(filters).some(([key, value]) => key !== 'confirmedRole' && value)
+}
+
+function searchConditions({ confirmedRole, presentationYear, ...rest }: SearchFilters) {
+  return {
+    ...Object.fromEntries(Object.entries(rest).filter(([, value]) => value)),
+    ...(presentationYear ? { presentationYear: Number(presentationYear) } : {}),
+    ...(rest.slideRole ? { includeRoleCandidates: !confirmedRole } : {}),
+  }
+}
+
+export function getFacets(
+  field: FacetField, search: string, includeRoleCandidates: boolean, signal: AbortSignal,
+): Promise<FacetList> {
+  const params = new URLSearchParams({ field, limit: '100' })
+  if (search.trim()) params.set('q', search.trim())
+  if (includeRoleCandidates) params.set('includeRoleCandidates', 'true')
+  return json(`/api/search/facets?${params}`, { signal })
+}
+
+function patch<T>(path: string, body: unknown, signal: AbortSignal): Promise<T> {
+  return json(path, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
+  })
+}
+
+export function updateDocumentMetadata(
+  id: string, changes: Partial<DocumentMetadata>, signal: AbortSignal,
+): Promise<DocumentDetail> {
+  return patch(`/api/documents/${encodeURIComponent(id)}/metadata`, changes, signal)
+}
+
+export function updateSlideRole(id: string, slideRole: string | null, signal: AbortSignal): Promise<Page> {
+  return patch(`/api/pages/${encodeURIComponent(id)}/metadata`, { slideRole }, signal)
+}
+
 export function searchPages(
   query: string,
   filters: SearchFilters,
   signal: AbortSignal,
 ): Promise<PageSummary[]> {
-  if (!query.trim() && !filters.tag && !filters.folderPath && !filters.author) {
+  if (!query.trim() && !hasConditions(filters)) {
     return collectPages(
       (offset) => `/api/pages?limit=100&offset=${offset}`,
       () => ({ signal }),
@@ -115,11 +178,7 @@ export function searchPages(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         query: query.trim(),
-        filters: {
-          ...(filters.tag ? { tag: filters.tag } : {}),
-          ...(filters.folderPath ? { folderPath: filters.folderPath } : {}),
-          ...(filters.author ? { author: filters.author } : {}),
-        },
+        filters: searchConditions(filters),
         limit: 100,
         offset,
       }),

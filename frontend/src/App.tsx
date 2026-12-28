@@ -1,15 +1,19 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { flushSync } from 'react-dom'
 import { Brand } from './Brand'
+import { FilterPanel } from './FilterPanel'
+import { DocumentEditor, RoleEditor } from './MetadataEditor'
 import { NotFoundPage } from './NotFoundPage'
 import { RegistrationPage } from './RegistrationPage'
 import { SlidePreview } from './SlidePreview'
+import { categoryLabels, roleLabels } from './metadata'
 import {
   ApiError,
   getDocumentPages,
   getPage,
   getSourceFile,
   searchPages,
+  type DocumentDetail,
   type Page,
   type PageSummary,
   type SearchFilters,
@@ -18,7 +22,25 @@ import {
 type ResultType = 'slides' | 'decks'
 type SearchStatus = 'ready' | 'loading' | 'error'
 type DeckResult = { id: string; title: string; pages: PageSummary[] }
-const emptyFilters: SearchFilters = { tag: '', folderPath: '', author: '' }
+const emptyFilters: SearchFilters = {
+  tag: '', folderPath: '', author: '', category: '', presentationYear: '', slideRole: '', confirmedRole: '',
+}
+const filterKeys = Object.keys(emptyFilters) as (keyof SearchFilters)[]
+const filterLabels: Record<keyof SearchFilters, string> = {
+  tag: 'タグ', folderPath: 'ディレクトリ', author: '作成者', category: '資料区分', presentationYear: '発表年', slideRole: '役割', confirmedRole: '役割',
+}
+
+function sameFilters(a: SearchFilters, b: SearchFilters) {
+  return filterKeys.every((key) => a[key] === b[key])
+}
+
+function filterText(key: keyof SearchFilters, value: string) {
+  if (key === 'category') return categoryLabels[value] ?? value
+  if (key === 'slideRole') return roleLabels[value] ?? value
+  if (key === 'presentationYear') return `${value}年`
+  if (key === 'confirmedRole') return '確定のみ'
+  return key === 'folderPath' ? value.split('/').join(' / ') : value
+}
 
 function runViewTransition(change: () => void): Promise<void> {
   if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -28,6 +50,15 @@ function runViewTransition(change: () => void): Promise<void> {
   return document.startViewTransition(() => flushSync(change)).updateCallbackDone
 }
 
+/** Ignores filter values that the API would refuse, such as those of an old link. */
+function readFilters(params: URLSearchParams): SearchFilters {
+  const filters = Object.fromEntries(filterKeys.map((key) => [key, params.get(key) ?? ''])) as SearchFilters
+  if (!Object.hasOwn(categoryLabels, filters.category)) filters.category = ''
+  if (!Object.hasOwn(roleLabels, filters.slideRole)) filters.slideRole = ''
+  if (!/^\d{4}$/.test(filters.presentationYear)) filters.presentationYear = ''
+  return filters
+}
+
 function readUrl() {
   const params = new URLSearchParams(location.search)
   const slide = params.get('slide')
@@ -35,7 +66,7 @@ function readUrl() {
   return {
     query: params.get('q') ?? '',
     resultType: params.get('view') === 'decks' ? 'decks' as ResultType : 'slides' as ResultType,
-    filters: { tag: params.get('tag') ?? '', folderPath: params.get('folderPath') ?? '', author: params.get('author') ?? '' },
+    filters: readFilters(params),
     selected: slide || deck || '',
     selectedType: slide ? 'slide' as const : 'deck' as const,
   }
@@ -47,11 +78,6 @@ function isNotFoundRoute() {
 
 function displayHeading(page: PageSummary) {
   return page.heading || `p.${page.pageNumber} · 見出しなし`
-}
-
-const roleLabels: Record<string, string> = {
-  title: '表紙', overview: '概要', background: '背景', related_work: '関連研究', objective: '目的',
-  method: '提案手法', experiment: '実験', result: '結果', conclusion: 'まとめ',
 }
 
 function pageBadges(page: PageSummary) {
@@ -94,25 +120,6 @@ function SearchMessage(props: SearchMessageProps) {
   </div>
 }
 
-function FilterControls({
-  filters, pages, onChange,
-}: { filters: SearchFilters; pages: PageSummary[]; onChange: (next: SearchFilters) => void }) {
-  const tags = [...new Set(pages.flatMap((page) => page.tags))].sort((a, b) => a.localeCompare(b, 'ja'))
-  const folders = [...new Set(pages.flatMap((page) => page.document.folderPath.map((_, index) => page.document.folderPath.slice(0, index + 1).join('/'))))].sort((a, b) => a.localeCompare(b, 'ja'))
-  const authors = [...new Set(pages.flatMap((page) => page.document.authors))].sort((a, b) => a.localeCompare(b, 'ja'))
-  return <div className="filter-controls">
-    <label className="filter-field"><span className="sr-only">ディレクトリ</span><select value={filters.folderPath} onChange={(event) => onChange({ ...filters, folderPath: event.target.value })}>
-      <option value="">ディレクトリ</option>{folders.map((folder) => <option key={folder} value={folder}>{folder}</option>)}
-    </select></label>
-    <label className="filter-field"><span className="sr-only">作成者</span><select value={filters.author} onChange={(event) => onChange({ ...filters, author: event.target.value })}>
-      <option value="">作成者</option>{authors.map((author) => <option key={author} value={author}>{author}</option>)}
-    </select></label>
-    <label className="filter-field"><span className="sr-only">タグ</span><select value={filters.tag} onChange={(event) => onChange({ ...filters, tag: event.target.value })}>
-      <option value="">タグ</option>{tags.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
-    </select></label>
-  </div>
-}
-
 function ResultCard({
   page, deck, onClick, activeTransitionName,
 }: { page?: PageSummary; deck?: DeckResult; onClick: () => void; activeTransitionName: string }) {
@@ -120,21 +127,25 @@ function ResultCard({
   if (!preview) return null
   const transitionName = page ? `slide-${page.id}` : `deck-${deck!.id}`
   const title = page ? displayHeading(page) : deck!.title
-  const authors = preview.document.authors.join('・')
+  const facts = [
+    preview.document.authors.join('・'),
+    preview.document.presentationYear ? `${preview.document.presentationYear}年` : '',
+    page ? `p.${page.pageNumber}` : `一致 ${deck!.pages.length}ページ`,
+  ].filter(Boolean)
   const badges = page ? pageBadges(page) : []
   return <button type="button" className="result-card" onClick={onClick} aria-label={`${title}の詳細を開く`}>
     <div className="thumbnail" style={{ viewTransitionName: activeTransitionName === transitionName ? transitionName : 'none' }}><SlidePreview page={preview} /></div>
     <div className="card-copy">
       <div className="card-heading">{title}</div>
       {page && <div className="card-deck" title={preview.document.title}>{preview.document.title}</div>}
-      <div className="card-meta">{authors}{authors && page ? ' · ' : ''}{page ? `p.${page.pageNumber}` : `一致 ${deck!.pages.length}ページ`}</div>
+      <div className="card-meta">{facts.join(' · ')}</div>
       {badges.length > 0 && <div className="card-tags">{badges.map((badge) => <span className={`card-tag card-tag--${badge.kind}`} key={badge.key} title={badge.title}>{badge.label}</span>)}</div>}
     </div>
   </button>
 }
 
 function Detail({
-  id, kind, overlay, onClose, onSelectSlide, onMissing, onFallbackDeck,
+  id, kind, overlay, onClose, onSelectSlide, onMissing, onFallbackDeck, onPageSaved, onDocumentSaved,
 }: {
   id: string
   kind: 'slide' | 'deck'
@@ -143,6 +154,8 @@ function Detail({
   onSelectSlide: (id: string) => void
   onMissing: () => void
   onFallbackDeck: (id: string) => void
+  onPageSaved: (page: Page) => void
+  onDocumentSaved: (document: DocumentDetail) => void
 }) {
   const closeRef = useRef<HTMLButtonElement>(null)
   const shellRef = useRef<HTMLElement>(null)
@@ -157,6 +170,7 @@ function Detail({
   const [related, setRelated] = useState<PageSummary[]>([])
   const [status, setStatus] = useState<SearchStatus>('loading')
   const [retry, setRetry] = useState(0)
+  const [editing, setEditing] = useState(false)
   const [downloadStatus, setDownloadStatus] = useState<'idle' | 'loading' | 'error'>('idle')
 
   useEffect(() => () => downloadControllerRef.current?.abort(), [])
@@ -195,11 +209,10 @@ function Detail({
   }, [id, kind, overlay, retry])
 
   useEffect(() => {
-    closeRef.current?.focus()
     const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape' && !editing) onClose()
       if (event.key !== 'Tab' || !overlay || !shellRef.current) return
-      const focusable = [...shellRef.current.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+      const focusable = [...shellRef.current.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)')]
       const first = focusable[0]
       const last = focusable[focusable.length - 1]
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
@@ -207,10 +220,21 @@ function Detail({
     }
     document.addEventListener('keydown', handleKey)
     return () => document.removeEventListener('keydown', handleKey)
-  }, [onClose, overlay])
+  }, [onClose, overlay, editing])
+
+  useEffect(() => { closeRef.current?.focus() }, [])
 
   const documentInfo = page?.document
+  // The cover heading is only an extracted candidate; a confirmed title replaces it.
+  const heading = documentInfo && (documentInfo.titleConfirmed ? documentInfo.title : documentInfo.coverHeading || documentInfo.title)
   const selectedIndex = kind === 'slide' ? related.findIndex((item) => item.id === id) : -1
+  const savePage = (saved: Page) => { setPage(saved); onPageSaved(saved) }
+  const saveDocument = (saved: DocumentDetail) => {
+    // Candidates of old documents are extracted only when a page is opened.
+    if (page) setPage({ ...page, document: { ...saved, coverHeading: saved.coverHeading ?? page.document.coverHeading, creatorCandidate: saved.creatorCandidate ?? page.document.creatorCandidate } })
+    setEditing(false)
+    onDocumentSaved(saved)
+  }
   const downloadSource = async () => {
     if (!documentInfo) return
     downloadControllerRef.current?.abort()
@@ -233,7 +257,7 @@ function Detail({
       if (!controller.signal.aborted) setDownloadStatus('error')
     }
   }
-  return <div className={overlay ? 'detail-backdrop' : 'detail-page'} onMouseDown={(event) => { if (overlay && event.target === event.currentTarget) onClose() }}>
+  return <div className={overlay ? 'detail-backdrop' : 'detail-page'} onMouseDown={(event) => { if (overlay && !editing && event.target === event.currentTarget) onClose() }}>
     <section ref={shellRef} className="detail-shell" role={overlay ? 'dialog' : undefined} aria-modal={overlay ? true : undefined} aria-label="資料の詳細">
       <div className="detail-header"><span>Slide Library</span><button ref={closeRef} type="button" onClick={onClose}>{overlay ? '閉じる' : '一覧に戻る'} <span aria-hidden="true">×</span></button></div>
       {status === 'loading' && <div className="detail-message" role="status">読み込み中…</div>}
@@ -241,8 +265,8 @@ function Detail({
       {status === 'ready' && !page && <div className="detail-message" role="status"><p>ページを準備中です。</p><button type="button" onClick={() => { setStatus('loading'); setRetry((value) => value + 1) }}>再読み込み</button></div>}
       {status === 'ready' && page && documentInfo && <div className="detail-main">
         <div className="detail-title">
-          {documentInfo.coverHeading && documentInfo.coverHeading !== documentInfo.title && <p className="detail-document-title">{documentInfo.title}</p>}
-          <h2>{documentInfo.coverHeading || documentInfo.title}</h2>
+          {heading !== documentInfo.title && <p className="detail-document-title">{documentInfo.title}</p>}
+          <h2>{heading}</h2>
           <div className="detail-labels">
             {kind === 'slide' && <span className="detail-page-number">p.{page.pageNumber} / {related.length}</span>}
             {kind === 'slide' && pageBadges(page).map((badge) => <span className={`detail-tag detail-tag--${badge.kind}`} key={badge.key} title={badge.title}>{badge.label}</span>)}
@@ -259,7 +283,8 @@ function Detail({
           </div></div>
         </div>
         <section className="detail-facts" aria-labelledby="detail-source-title">
-          <div className="detail-group"><h3 id="detail-source-title">出典</h3><dl><dt>{documentInfo.authors.length > 0 ? '作成者' : documentInfo.creatorCandidate ? '作成者候補' : '作成者'}</dt><dd>{documentInfo.authors.join('、') || documentInfo.creatorCandidate || '未登録'}</dd>{documentInfo.folderPath.length > 0 && <><dt>ディレクトリ</dt><dd>{documentInfo.folderPath.join(' / ')}</dd></>}<dt>登録形式</dt><dd>{documentInfo.format.toUpperCase()}</dd><dt>ファイル名</dt><dd>{documentInfo.fileName}</dd></dl></div>
+          {kind === 'slide' && <div className="detail-group"><h3>このページ</h3><RoleEditor page={page} onSaved={savePage} /></div>}
+          <div className="detail-group"><div className="detail-group-heading"><h3 id="detail-source-title">資料の情報</h3>{!editing && <button type="button" onClick={() => setEditing(true)}>編集</button>}</div>{editing ? <DocumentEditor documentInfo={documentInfo} onCancel={() => setEditing(false)} onSaved={saveDocument} /> : <dl><dt>{documentInfo.authors.length > 0 ? '作成者' : documentInfo.creatorCandidate ? '作成者候補' : '作成者'}</dt><dd>{documentInfo.authors.join('、') || documentInfo.creatorCandidate || '未登録'}</dd><dt>資料区分</dt><dd>{documentInfo.category ? categoryLabels[documentInfo.category] ?? documentInfo.category : '未設定'}</dd><dt>発表年</dt><dd>{documentInfo.presentationYear ? `${documentInfo.presentationYear}年` : '未設定'}</dd>{documentInfo.folderPath.length > 0 && <><dt>ディレクトリ</dt><dd>{documentInfo.folderPath.join(' / ')}</dd></>}<dt>登録経路</dt><dd>{documentInfo.origin?.kind === 'google_drive' ? 'Google Drive' : '手動登録'}</dd><dt>登録形式</dt><dd>{documentInfo.format.toUpperCase()}</dd><dt>ファイル名</dt><dd>{documentInfo.fileName}</dd></dl>}</div>
           <button type="button" className="source-button" disabled={downloadStatus === 'loading'} onClick={() => { void downloadSource() }}>{downloadStatus === 'loading' ? 'ダウンロードを準備中…' : '元資料全体をダウンロード'}</button>
           {downloadStatus === 'error' && <p className="download-error" role="alert">元資料を取得できませんでした。再試行してください。</p>}
         </section>
@@ -274,7 +299,7 @@ function App() {
   const [query, setQuery] = useState(initial.query)
   const [draft, setDraft] = useState(initial.query)
   const [filters, setFilters] = useState<SearchFilters>(initial.filters)
-  const [catalog, setCatalog] = useState<PageSummary[]>([])
+  const [facetVersion, setFacetVersion] = useState(0)
   const [pages, setPages] = useState<PageSummary[]>([])
   const [searchStatus, setSearchStatus] = useState<SearchStatus>('loading')
   const [retry, setRetry] = useState(0)
@@ -292,38 +317,23 @@ function App() {
   const scrollRef = useRef({ page: 0, results: 0 })
   const resultScrollRef = useRef<HTMLDivElement>(null)
   const resultsSectionRef = useRef<HTMLElement>(null)
-  const tag = filters.tag
-  const folderPath = filters.folderPath
-  const author = filters.author
-
-  useEffect(() => {
-    if ((!query && !tag && !folderPath && !author) || catalog.length) return
-    const controller = new AbortController()
-    void searchPages('', emptyFilters, controller.signal).then((result) => {
-      if (!controller.signal.aborted) setCatalog(result)
-    }).catch(() => { /* The current results still provide filter choices. */ })
-    return () => controller.abort()
-  }, [query, tag, folderPath, author, retry, catalog.length])
 
   useEffect(() => {
     const controller = new AbortController()
-    void searchPages(query, { tag, folderPath, author }, controller.signal).then((result) => {
+    void searchPages(query, filters, controller.signal).then((result) => {
       if (controller.signal.aborted) return
       setPages(result)
-      if (!query && !tag && !folderPath && !author) setCatalog(result)
       setSearchStatus('ready')
     }).catch(() => { if (!controller.signal.aborted) setSearchStatus('error') })
     return () => controller.abort()
-  }, [query, tag, folderPath, author, retry])
+  }, [query, filters, retry])
 
   const makeUrl = (next: { resultType?: ResultType; query?: string; filters?: SearchFilters } = {}) => {
     const value = { resultType, query, filters, ...next }
     const params = new URLSearchParams()
     if (value.query.trim()) params.set('q', value.query.trim())
     if (value.resultType !== 'slides') params.set('view', value.resultType)
-    if (value.filters.tag) params.set('tag', value.filters.tag)
-    if (value.filters.folderPath) params.set('folderPath', value.filters.folderPath)
-    if (value.filters.author) params.set('author', value.filters.author)
+    filterKeys.forEach((key) => { if (value.filters[key]) params.set(key, value.filters[key]) })
     return `${location.pathname}${params.size ? `?${params}` : ''}`
   }
 
@@ -332,7 +342,7 @@ function App() {
     if (next.query !== undefined) setQuery(next.query)
     if (next.filters) setFilters(next.filters)
     const searchChanged = (next.query !== undefined && next.query !== query) ||
-      (next.filters !== undefined && (next.filters.tag !== filters.tag || next.filters.folderPath !== filters.folderPath || next.filters.author !== filters.author))
+      (next.filters !== undefined && !sameFilters(next.filters, filters))
     if (searchChanged) setSearchStatus('loading')
     else if (next.query !== undefined || next.filters) { setSearchStatus('loading'); setRetry((value) => value + 1) }
     setVisibleCount(6)
@@ -343,14 +353,15 @@ function App() {
   useEffect(() => {
     const onPop = () => {
       const state = readUrl()
-      const searchChanged = state.query !== query || state.filters.tag !== filters.tag || state.filters.folderPath !== filters.folderPath || state.filters.author !== filters.author
+      const searchChanged = state.query !== query || !sameFilters(state.filters, filters)
       void runViewTransition(() => {
         setRegistrationOpen(location.pathname === '/register')
         setNotFound(isNotFoundRoute())
         setResultType(state.resultType)
         setQuery(state.query)
         setDraft(typeof history.state?.draft === 'string' ? history.state.draft : state.query)
-        setFilters(state.filters)
+        // Keep the same object so that closing a detail does not search again.
+        setFilters((current) => sameFilters(current, state.filters) ? current : state.filters)
         if (searchChanged) setSearchStatus('loading')
         setSelected(state.selected)
         setSelectedType(state.selectedType)
@@ -367,7 +378,7 @@ function App() {
     }
     addEventListener('popstate', onPop)
     return () => removeEventListener('popstate', onPop)
-  }, [query, filters.tag, filters.folderPath, filters.author])
+  }, [query, filters])
 
   useEffect(() => {
     const element = resultsSectionRef.current
@@ -399,6 +410,15 @@ function App() {
     const params = new URLSearchParams(location.search); params.delete('slide')
     history.replaceState(history.state, '', `${location.pathname}?${params}`)
     setSelected(id); setSelectedType('deck')
+  }
+  // Edited cards change in place, so the list keeps its order and scroll position.
+  const applySavedPage = (saved: Page) => {
+    setPages((current) => current.map((page) => page.id === saved.id ? saved : page))
+    setFacetVersion((value) => value + 1)
+  }
+  const applySavedDocument = (saved: DocumentDetail) => {
+    setPages((current) => current.map((page) => page.documentId === saved.id ? { ...page, document: saved } : page))
+    setFacetVersion((value) => value + 1)
   }
   const openRegistration = () => {
     triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -453,7 +473,7 @@ function App() {
   const gridStyle = { '--grid-columns': effectiveColumns } as CSSProperties
 
   if (notFound) return <NotFoundPage />
-  if (registrationOpen) return <RegistrationPage onBack={closeRegistration} onCompleteBack={showRegisteredInLibrary} onOpenDocument={openRegisteredDocument} onRegistered={() => { setCatalog([]); setRetry((value) => value + 1) }} />
+  if (registrationOpen) return <RegistrationPage onBack={closeRegistration} onCompleteBack={showRegisteredInLibrary} onOpenDocument={openRegisteredDocument} onRegistered={() => { setFacetVersion((value) => value + 1); setRetry((value) => value + 1) }} />
 
   return <>
     <div className="app-shell" inert={Boolean(selected)}>
@@ -467,7 +487,7 @@ function App() {
         <div className="results-frame">
           <aside className={`filter-sidebar${sidebarCollapsed ? ' filter-sidebar--collapsed' : ''}`} aria-label="絞り込み">
             <button type="button" className="sidebar-toggle" aria-label={sidebarCollapsed ? 'フィルタを開く' : 'フィルタを閉じる'} aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed((value) => !value)}>{sidebarCollapsed ? 'フィルタ ›' : 'フィルタ ‹'}</button>
-            {!sidebarCollapsed && <FilterControls filters={filters} pages={catalog.length ? catalog : pages} onChange={(next) => update({ filters: next })} />}
+            {!sidebarCollapsed && <FilterPanel filters={filters} version={facetVersion} onChange={(next) => update({ filters: next })} />}
           </aside>
           <section ref={resultsSectionRef} className="results-section" aria-label="検索結果">
             <div className="results-toolbar">
@@ -477,7 +497,7 @@ function App() {
               </div>
               <div className="results-actions">{maxColumns >= 2 && <div className="column-switch" role="group" aria-label="グリッドの列数">{([2, 3, 4] as const).map((count) => <button key={count} type="button" aria-label={`${count}列表示`} aria-pressed={effectiveColumns === count} disabled={count > maxColumns} onClick={() => setGridColumns((current) => ({ ...current, [sidebarCollapsed ? 'collapsed' : 'expanded']: count }))}>{count}</button>)}</div>}</div>
             </div>
-            {activeFilters.length > 0 && <div className="active-row">{activeFilters.map(([key, value]) => <button key={key} type="button" onClick={() => update({ filters: { ...filters, [key]: '' } })}>{key === 'tag' ? 'タグ' : key === 'author' ? '作成者' : 'ディレクトリ'}: {value} <span aria-hidden="true">×</span></button>)}<button type="button" className="clear-button" onClick={() => update({ filters: emptyFilters })}>条件を解除</button></div>}
+            {activeFilters.length > 0 && <div className="active-row">{activeFilters.map(([key, value]) => <button key={key} type="button" onClick={() => update({ filters: { ...filters, [key]: '' } })}>{filterLabels[key]}: {filterText(key, value)} <span aria-hidden="true">×</span></button>)}<button type="button" className="clear-button" onClick={() => update({ filters: emptyFilters })}>条件を解除</button></div>}
             <div ref={resultScrollRef} className="result-scroll" role="region" aria-label="検索結果の一覧" aria-busy={searchStatus === 'loading'} tabIndex={0}>
               {searchStatus === 'loading' ? <SearchSkeleton gridStyle={gridStyle} /> : searchStatus === 'error' ? <SearchMessage kind="error" onRetry={() => { setSearchStatus('loading'); setRetry((value) => value + 1) }} /> : results.length ? <>
                 <div className="result-grid" style={gridStyle}>
@@ -490,7 +510,7 @@ function App() {
         </div>
       </main>
     </div>
-    {selected && <Detail key={`${selectedType}-${selected}`} id={selected} kind={selectedType} overlay={overlay} onClose={close} onSelectSlide={selectRelated} onMissing={() => setNotFound(true)} onFallbackDeck={fallbackToDeck} />}
+    {selected && <Detail key={`${selectedType}-${selected}`} id={selected} kind={selectedType} overlay={overlay} onClose={close} onSelectSlide={selectRelated} onMissing={() => setNotFound(true)} onFallbackDeck={fallbackToDeck} onPageSaved={applySavedPage} onDocumentSaved={applySavedDocument} />}
   </>
 }
 

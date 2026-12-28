@@ -2,11 +2,12 @@ import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'rea
 import { ApiError, getDocumentStatus, registerDocument } from './libraryApi'
 import { DrivePicker } from './DrivePicker'
 import { Brand } from './Brand'
+import { categoryLabels, maxYear, minYear, splitLines, yearFromFilename } from './metadata'
 
 const maxFileSize = 200 * 1024 * 1024
 type Phase = 'editing' | 'uploading' | 'processing' | 'deferred' | 'complete' | 'failed'
-type FormValues = { title: string; authors: string; folderPath: string }
-const emptyValues: FormValues = { title: '', authors: '', folderPath: '' }
+type FormValues = { title: string; authors: string; folderPath: string; category: string; presentationYear: string }
+const emptyValues: FormValues = { title: '', authors: '', folderPath: '', category: '', presentationYear: '' }
 
 function titleFromFilename(filename: string) {
   return filename.replace(/\.(pptx|pdf)$/i, '').replace(/[_-]+/g, ' ').trim().slice(0, 200)
@@ -105,7 +106,9 @@ export function RegistrationPage({ onBack, onCompleteBack, onOpenDocument, onReg
       file,
       title: values.title.trim(),
       requestId: requestIdRef.current ?? crypto.randomUUID(),
-      authors: values.authors.split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
+      authors: splitLines(values.authors),
+      category: values.category,
+      presentationYear: values.presentationYear,
       folderPath: values.folderPath.split('/').map((item) => item.trim()).filter(Boolean),
     }
     const controller = new AbortController()
@@ -160,6 +163,7 @@ export function RegistrationPage({ onBack, onCompleteBack, onOpenDocument, onReg
     }
   }
 
+  const suggestedYear = file && !values.presentationYear ? yearFromFilename(file.name) : null
   const busy = phase === 'uploading' || phase === 'processing'
   const metadataLocked = busy || uploadStarted || Boolean(documentId)
   const setValue = (key: keyof FormValues, value: string) => setValues((current) => ({ ...current, [key]: value }))
@@ -208,6 +212,9 @@ export function RegistrationPage({ onBack, onCompleteBack, onOpenDocument, onReg
             <label className="registration-field registration-field--wide"><span>資料タイトル <b>必須</b></span><input value={values.title} required maxLength={200} disabled={metadataLocked} onChange={(event) => setValue('title', event.target.value)} /></label>
             <label className="registration-field registration-field--wide"><span>作成者</span><textarea value={values.authors} rows={2} disabled={metadataLocked} placeholder={'1行に1人ずつ入力'} onChange={(event) => setValue('authors', event.target.value)} /></label>
             <label className="registration-field registration-field--wide"><span>ディレクトリ</span><input value={values.folderPath} disabled={metadataLocked} placeholder="例: 論文読会 / 2026" onChange={(event) => setValue('folderPath', event.target.value)} /><small>階層は / で区切って入力</small></label>
+            <label className="registration-field"><span>資料区分</span><select value={values.category} disabled={metadataLocked} onChange={(event) => setValue('category', event.target.value)}><option value="">未設定</option>{Object.entries(categoryLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+            <div className="registration-field"><label htmlFor="registration-year">発表年</label><input id="registration-year" type="number" min={minYear} max={maxYear} step={1} value={values.presentationYear} disabled={metadataLocked} placeholder="未設定" onChange={(event) => setValue('presentationYear', event.target.value)} />
+              {suggestedYear && <button type="button" className="metadata-suggestion" disabled={metadataLocked} onClick={() => setValue('presentationYear', suggestedYear.year)}>ファイル名の「{suggestedYear.text}」から{suggestedYear.year}年を使う</button>}</div>
           </div>
 
           {(busy || phase === 'failed' || phase === 'deferred') && <div className="registration-progress" role="status" aria-live="polite">
