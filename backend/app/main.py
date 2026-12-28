@@ -7,6 +7,7 @@ from fastapi import FastAPI
 
 from app.drive_imports import resume_imports, run_automatic_import
 from app.drive_imports import router as drive_import_router
+from app.metadata_api import router as metadata_router
 from app.slide_library_api import (
     backfill_document_text,
     documents_without_text,
@@ -81,3 +82,5 @@ def health() -> dict[str, str]:
 app.include_router(slide_library_router)
 
 app.include_router(drive_import_router)
+
+app.include_router(metadata_router)

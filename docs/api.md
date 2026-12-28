@@ -86,11 +86,11 @@ APIでいうページは、PDF/PPTXの1ページを表すスライド資産で�
 
 資料単位の一覧・検索で全ページ取得が重くなった段階では、サーバー側の資料検索・集計APIを検討する。資料内ページ一覧APIは、資料全体を開いたときの移動に使う。
 
-検索条件は `query`・タグ・著者・元フォルダと、[検索メタデータのAPI](#検索メタデータのapi採用仕様issue-39実装は-43)で定める資料区分・発表年・スライドの役割である。項目と値の意味は[データ設計](data-model.md)にまとめる。
+検索条件は `query`・タグ・著者・元フォルダと、[検索メタデータのAPI](#検索メタデータのapi)で定める資料区分・発表年・スライドの役割である。項目と値の意味は[データ設計](data-model.md)にまとめる。
 
 Backendは登録したPDF/PPTXをページ画像とテキストに変換し、ページ一覧・検索・詳細・資料内ページ一覧・プレビューから参照できる。画像からの文字認識は行わないため、文字を含まないページの見出し・概要・抽出全文は空文字列になる。
 
-## 検索メタデータのAPI（採用仕様・Issue #39、実装は #43）
+## 検索メタデータのAPI
 
 `PageSummary` と `Page` は `slideRole`・`slideRoleCandidate` を、各応答の `document` は `category`・`presentationYear` を持つ。`Page.document` にはさらに `titleConfirmed` と `origin: { "kind": "upload" | "google_drive" }` を含める。項目がない既存データは `null`、`titleConfirmed: false`、`upload` として読む。DriveのIDは応答に含めない。
 
