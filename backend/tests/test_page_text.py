@@ -103,7 +103,9 @@ def test_responses_do_not_contain_the_full_text(client) -> None:
 
 def test_existing_documents_are_backfilled_on_startup(client) -> None:
     pages = upload(client)
-    client.put(f"/api/pages/{pages[0]['id']}/tags", json={"tags": ["学習"]})
+    client.put(f"/api/pages/{pages[0]['id']}/tags", json={
+        "tags": ["学習"], "revision": 0,
+    })
     library.text_database().unlink()  # Registered before this feature existed.
     before = json.loads(library.PAGE_METADATA_FILE.read_text())
     assert search(client, "backpropagation") == []

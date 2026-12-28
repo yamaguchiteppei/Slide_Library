@@ -6,6 +6,7 @@ import { DocumentEditor, RoleEditor } from './MetadataEditor'
 import { NotFoundPage } from './NotFoundPage'
 import { RegistrationPage } from './RegistrationPage'
 import { SlidePreview } from './SlidePreview'
+import { TagEditor } from './TagEditor'
 import { categoryLabels, roleLabels } from './metadata'
 import {
   ApiError,
@@ -188,6 +189,8 @@ function Detail({
   const [status, setStatus] = useState<SearchStatus>('loading')
   const [retry, setRetry] = useState(0)
   const [editing, setEditing] = useState(false)
+  const [editingTags, setEditingTags] = useState(false)
+  const locked = editing || editingTags
   const [downloadStatus, setDownloadStatus] = useState<'idle' | 'loading' | 'error'>('idle')
 
   useEffect(() => () => downloadControllerRef.current?.abort(), [])
@@ -227,7 +230,7 @@ function Detail({
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !editing) onClose()
+      if (event.key === 'Escape' && !locked) onClose()
       if (event.key !== 'Tab' || !overlay || !shellRef.current) return
       const focusable = [...shellRef.current.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)')]
       const first = focusable[0]
@@ -237,7 +240,7 @@ function Detail({
     }
     document.addEventListener('keydown', handleKey)
     return () => document.removeEventListener('keydown', handleKey)
-  }, [onClose, overlay, editing])
+  }, [onClose, overlay, locked])
 
   useEffect(() => { closeRef.current?.focus() }, [])
 
@@ -274,7 +277,7 @@ function Detail({
       if (!controller.signal.aborted) setDownloadStatus('error')
     }
   }
-  return <div className={overlay ? 'detail-backdrop' : 'detail-page'} onMouseDown={(event) => { if (overlay && !editing && event.target === event.currentTarget) onClose() }}>
+  return <div className={overlay ? 'detail-backdrop' : 'detail-page'} onMouseDown={(event) => { if (overlay && !locked && event.target === event.currentTarget) onClose() }}>
     <section ref={shellRef} className="detail-shell" role={overlay ? 'dialog' : undefined} aria-modal={overlay ? true : undefined} aria-label="資料の詳細">
       <div className="detail-header"><span>Slide Library</span><button ref={closeRef} type="button" onClick={onClose}>{overlay ? '閉じる' : '一覧に戻る'} <span aria-hidden="true">×</span></button></div>
       {status === 'loading' && <div className="detail-message" role="status">読み込み中…</div>}
@@ -300,7 +303,7 @@ function Detail({
           </div></div>
         </div>
         <section className="detail-facts" aria-labelledby="detail-source-title">
-          {kind === 'slide' && <div className="detail-group"><h3>このページ</h3><RoleEditor page={page} onSaved={savePage} /></div>}
+          {kind === 'slide' && <div className="detail-group"><h3>このページ</h3><RoleEditor page={page} onSaved={savePage} /><TagEditor page={page} onSaved={savePage} onEditingChange={setEditingTags} /></div>}
           <div className="detail-group"><div className="detail-group-heading"><h3 id="detail-source-title">資料の情報</h3>{!editing && <button type="button" onClick={() => setEditing(true)}>編集</button>}</div>{editing ? <DocumentEditor documentInfo={documentInfo} onCancel={() => setEditing(false)} onSaved={saveDocument} /> : <dl><dt>{documentInfo.authors.length > 0 ? '作成者' : documentInfo.creatorCandidate ? '作成者候補' : '作成者'}</dt><dd>{documentInfo.authors.join('、') || documentInfo.creatorCandidate || '未登録'}</dd><dt>資料区分</dt><dd>{documentInfo.category ? categoryLabels[documentInfo.category] ?? documentInfo.category : '未設定'}</dd><dt>発表年</dt><dd>{documentInfo.presentationYear ? `${documentInfo.presentationYear}年` : '未設定'}</dd>{documentInfo.folderPath.length > 0 && <><dt>ディレクトリ</dt><dd>{documentInfo.folderPath.join(' / ')}</dd></>}<dt>登録経路</dt><dd>{documentInfo.origin?.kind === 'google_drive' ? 'Google Drive' : '手動登録'}</dd><dt>登録形式</dt><dd>{documentInfo.format.toUpperCase()}</dd><dt>ファイル名</dt><dd>{documentInfo.fileName}</dd></dl>}</div>
           <button type="button" className="source-button" disabled={downloadStatus === 'loading'} onClick={() => { void downloadSource() }}>{downloadStatus === 'loading' ? 'ダウンロードを準備中…' : '元資料全体をダウンロード'}</button>
           {downloadStatus === 'error' && <p className="download-error" role="alert">元資料を取得できませんでした。再試行してください。</p>}

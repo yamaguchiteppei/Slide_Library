@@ -12,9 +12,9 @@ APIでいうページは、PDF/PPTXの1ページを表すスライド資産で�
 | `POST /api/pages/search` | `query`, `filters`, `limit`, `offset` | `200` と検索結果 `PageSummaryList` |
 | `GET /api/pages/{pageId}` | ページID | `200` と `Page`。存在しなければ `404` |
 | `GET /api/pages/{pageId}/preview` | ページID | プレビュー画像。存在しなければ `404` |
-| `PUT /api/pages/{pageId}/tags` | `{ "tags": string[] }` | タグを置き換え、`200` と更新後の `Page`。存在しなければ `404` |
+| `PUT /api/pages/{pageId}/tags` | `{ "tags": string[], "revision": number }` | タグを置き換え、`200` と更新後の `Page`。存在しなければ `404`、版が古ければ `409` |
 
-`PageSummary` には `id`, `documentId`, `pageNumber`, `heading`, `summary`, `tags[]`, `slideRole`, `slideRoleCandidate`, `previewUrl` と、候補選択に必要な `document` の `id`, `title`, `authors[]`, `folderPath[]` を含める。`PageSummaryList` は `items`, `total`, `limit`, `offset` を持つ。一覧・検索の共通レスポンス例：
+`PageSummary` には `id`, `documentId`, `pageNumber`, `heading`, `summary`, `tags[]`, `revision`, `slideRole`, `slideRoleCandidate`, `previewUrl` と、候補選択に必要な `document` の `id`, `title`, `authors[]`, `folderPath[]` を含める。`PageSummaryList` は `items`, `total`, `limit`, `offset` を持つ。一覧・検索の共通レスポンス例：
 
 ```json
 {
@@ -26,6 +26,7 @@ APIでいうページは、PDF/PPTXの1ページを表すスライド資産で�
       "heading": "研究背景",
       "summary": "研究課題を説明するサンプルページ",
       "tags": ["テキスト平易化"],
+      "revision": 0,
       "slideRole": null,
       "slideRoleCandidate": "background",
       "previewUrl": "/api/pages/page-001/preview",
@@ -68,7 +69,7 @@ APIでいうページは、PDF/PPTXの1ページを表すスライド資産で�
 
 `slideRoleCandidate` は見出しから判定した未確認の役割で、一覧・検索・詳細の各応答に含める。`slideRole` は利用者が確認した値で、未確認なら `null`。候補は保存済みの `tags[]` に追加しない。見出しから判定できない場合の候補は `null` とする。
 
-登録直後のページの `tags` は空配列とし、ユーザーが `PUT /api/pages/{pageId}/tags` で付ける・修正する。空配列を送るとタグをすべて外す。タグは前後の空白を除いた空でない文字列とし、重複や空文字列を含む場合は `400` とする。
+登録直後のページの `tags` は空配列とし、ユーザーが `PUT /api/pages/{pageId}/tags` で付ける・修正する。空配列を送るとタグをすべて外す。`revision` はページの版番号で、タグや役割を更新するたびに1増える。タグの更新では、編集の元にした応答の `revision` を必ず送る。現在の版と異なる場合は保存せず `409` を返すので、`GET /api/pages/{pageId}` で最新のタグを確認してからやり直す。`revision` がないリクエストは `422` とする。タグは前後の空白を除いた空でない文字列とし、重複や空文字列を含む場合は `400` とする。
 
 ## 資料単位の探索と詳細画面
 

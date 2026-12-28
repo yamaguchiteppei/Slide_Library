@@ -100,6 +100,7 @@ class PageSummary(BaseModel):
     slideRole: SlideRole | None = None
     slideRoleCandidate: SlideRole | None = None
     tags: list[str]
+    revision: int = 0
     previewUrl: str | None
     document: DocumentSummary
 
@@ -147,6 +148,7 @@ class SearchRequest(BaseModel):
 
 class TagsRequest(BaseModel):
     tags: list[str]
+    revision: int  # The revision of the page that the editor was shown.
 
 
 class DocumentAccepted(BaseModel):
@@ -471,15 +473,26 @@ def update_tags(pageId: str, request: TagsRequest):
             detail="Tags must be nonempty and unique",
         )
 
-    return update_page(pageId, {"tags": tags})
+    return update_page(pageId, {"tags": tags}, expected_revision=request.revision)
 
 
-def update_page(page_id: str, changes: dict) -> Page:
+def update_page(
+    page_id: str, changes: dict, expected_revision: int | None = None
+) -> Page:
+    """Save changes, refusing them if the page moved past the expected revision."""
     with PAGES_LOCK, metadata_file_lock():
         if visible_page(page_id) is None:
             raise HTTPException(status_code=404, detail="Page not found")
         pages = read_pages()
-        pages[page_id] = pages[page_id].model_copy(update=changes)
+        current = pages[page_id]
+        if expected_revision is not None and expected_revision != current.revision:
+            raise HTTPException(
+                status_code=409,
+                detail="ほかの人がこのページを更新しました。最新の内容を確認してください。",
+            )
+        pages[page_id] = current.model_copy(
+            update=changes | {"revision": current.revision + 1}
+        )
         write_pages(pages)
         return visible_pages({page_id: pages[page_id]})[page_id]
 

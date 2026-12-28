@@ -95,7 +95,9 @@ def test_cached_pages_notice_changes_from_another_process(client) -> None:
 def test_reads_do_not_change_the_cached_pages(client) -> None:
     library.read_pages().clear()
     assert client.get("/api/pages").json()["total"] == 120
-    client.put("/api/pages/page-99-8/tags", json={"tags": ["LLM"]})
+    client.put("/api/pages/page-99-8/tags", json={
+        "tags": ["LLM"], "revision": 0,
+    })
     client.patch("/api/documents/doc-99/metadata", json={"title": "改題"})
     detail = client.get("/api/pages/page-99-8").json()
     assert detail["tags"] == ["LLM"] and detail["document"]["title"] == "改題"
