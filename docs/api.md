@@ -60,7 +60,7 @@ APIでいうページは、PDF/PPTXの1ページを表すスライド資産で�
 
 `query` は空白で区切った各語を資料タイトル・ファイル名・著者・ページの見出し・概要・抽出全文に部分一致させる。語ごとに一致する場所が異なってもよい。各語は順不同で、Unicode NFKC 正規化と大文字小文字を無視して比較する。全文では、スライド内の改行で分かれた日本語の語もつなげて照合する。全文は一覧・検索・詳細の応答に含めない。`filters.tag` はページのタグ名に完全一致、`filters.author` は資料の `authors[]` に含まれる著者名に完全一致、`filters.folderPath` は階層の前方一致とする。各条件は任意で、複数条件はANDで組み合わせる。条件がなければ全ページを検索対象とし、該当しなければ空の `items` と `total: 0` を返す。自由文の意味検索や `visualType` などの条件は、対応するメタデータと検索処理を追加する段階で拡張する。
 
-`limit` は省略時20、最大100、`offset` は省略時0とする。どちらも整数で、`limit` は1以上、`offset` は0以上。範囲外は `400`。`total` は絞り込み後・ページ分割前の件数とする。一覧・検索とも `Page.id` の昇順で並べてから `offset` と `limit` を適用する。
+`limit` は省略時20、最大100、`offset` は省略時0とする。どちらも整数で、`limit` は1以上、`offset` は0以上。範囲外は `400`。`total` は絞り込み後・ページ分割前の件数とする。一覧・検索とも資料タイトル（NFKC正規化・小文字化した文字コード順）、資料ID、ページ番号の順に並べてから `offset` と `limit` を適用する。
 
 `GET /api/pages/{pageId}` は `PageSummary` の項目に加え、`document.fileName` と `document.format` を含む `Page` を返す。`document.id` は `documentId` と一致する。解析情報やEmbeddingの生ベクトルは含めない。
 
@@ -74,7 +74,24 @@ APIでいうページは、PDF/PPTXの1ページを表すスライド資産で�
 
 `Document` は登録したPDF/PPTXの資料全体、`Page` はその中の1ページを表す。`documentId` は資料全体のID、`pageNumber` はその資料内での1始まりのページ番号、`pageId` はページ固有のIDである。
 
-初期段階では新しい資料検索APIを設けず、既存のページAPIを利用する。`GET /api/pages` の結果を `documentId` ごとにまとめれば資料一覧を表示できる。`POST /api/pages/search` の結果を同様にまとめれば、条件に一致するページを含む資料を示せる。どちらも全結果が必要なときは `limit`・`offset` で最後まで取得する。`PageSummaryList.total` はページ件数なので、資料件数は取得後に数える。
+`POST /api/documents/search` は、条件に一致するページを含む資料を返す。リクエストは `POST /api/pages/search` と同じ形で、`limit`・`offset`・`total` は資料の件数で数える。条件がなければ全資料を返す。並び順はページ検索と同じ資料タイトル順とする。
+
+```json
+{
+  "items": [
+    {
+      "document": { "id": "document-001", "title": "サンプル発表資料", "authors": [], "folderPath": [], "category": null, "presentationYear": null },
+      "page": { "id": "page-001", "pageNumber": 2, "previewUrl": "/api/pages/page-001/preview" },
+      "matchedPages": 3
+    }
+  ],
+  "total": 1,
+  "limit": 20,
+  "offset": 0
+}
+```
+
+`page` は一致したページのうち最初のもので、代表画像に使う（例では `PageSummary` の一部の項目を省略した）。`matchedPages` は資料内で一致したページ数とする。
 
 資料詳細では、検索に一致したページ以外も含めて同じ資料の全ページをたどれるよう、次のAPIを利用する。
 
@@ -84,7 +101,7 @@ APIでいうページは、PDF/PPTXの1ページを表すスライド資産で�
 
 `limit`・`offset` は `GET /api/pages` と同じ規則とする。`items` は `pageNumber` 昇順とし、同じ番号がある場合は `id` 昇順で並べる。`total` はその資料に属する全ページ数で、登録済みだがページ生成前の資料には空の `items` と `total: 0` を返す。呼び出し側は必要に応じてページ分割して全ページを取得する。代表画像には取得したページの `previewUrl` を使う。`GET /api/pages/{pageId}` は選択した1ページの詳細、`GET /api/documents/{documentId}` は資料の取込状態の取得に使う。
 
-資料単位の一覧・検索で全ページ取得が重くなった段階では、サーバー側の資料検索・集計APIを検討する。資料内ページ一覧APIは、資料全体を開いたときの移動に使う。
+画面はスライド・資料とも12件ずつ取得し、「さらに表示」で続きを取得する。件数には各APIの `total` を使う。資料内ページ一覧APIは、資料全体を開いたときの移動に使う。
 
 検索条件は `query`・タグ・著者・元フォルダと、[検索メタデータのAPI](#検索メタデータのapi)で定める資料区分・発表年・スライドの役割である。項目と値の意味は[データ設計](data-model.md)にまとめる。
 

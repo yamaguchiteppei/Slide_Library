@@ -12,16 +12,33 @@ import {
   getDocumentPages,
   getPage,
   getSourceFile,
+  searchDocuments,
   searchPages,
   type DocumentDetail,
+  type DocumentMatch,
   type Page,
   type PageSummary,
+  type ResultList,
   type SearchFilters,
 } from './libraryApi'
 
 type ResultType = 'slides' | 'decks'
 type SearchStatus = 'ready' | 'loading' | 'error'
-type DeckResult = { id: string; title: string; pages: PageSummary[] }
+const pageSize = 12
+
+/** `offset` counts fetched results, including the duplicates that were skipped. */
+type Results<T> = ResultList<T> & { offset: number }
+const noResults = { items: [], total: 0, offset: 0 }
+
+function firstResults<T>(list: ResultList<T>): Results<T> {
+  return { items: list.items, total: list.total, offset: list.items.length }
+}
+
+/** Appends the next results, skipping any that moved because of new documents. */
+function append<T>(current: Results<T>, next: ResultList<T>, id: (item: T) => string): Results<T> {
+  const known = new Set(current.items.map(id))
+  return { items: [...current.items, ...next.items.filter((item) => !known.has(id(item)))], total: next.total, offset: current.offset + next.items.length }
+}
 const emptyFilters: SearchFilters = {
   tag: '', folderPath: '', author: '', category: '', presentationYear: '', slideRole: '', confirmedRole: '',
 }
@@ -122,15 +139,15 @@ function SearchMessage(props: SearchMessageProps) {
 
 function ResultCard({
   page, deck, onClick, activeTransitionName,
-}: { page?: PageSummary; deck?: DeckResult; onClick: () => void; activeTransitionName: string }) {
-  const preview = page ?? deck?.pages[0]
+}: { page?: PageSummary; deck?: DocumentMatch; onClick: () => void; activeTransitionName: string }) {
+  const preview = page ?? deck?.page
   if (!preview) return null
-  const transitionName = page ? `slide-${page.id}` : `deck-${deck!.id}`
-  const title = page ? displayHeading(page) : deck!.title
+  const transitionName = page ? `slide-${page.id}` : `deck-${deck!.document.id}`
+  const title = page ? displayHeading(page) : deck!.document.title
   const facts = [
     preview.document.authors.join('・'),
     preview.document.presentationYear ? `${preview.document.presentationYear}年` : '',
-    page ? `p.${page.pageNumber}` : `一致 ${deck!.pages.length}ページ`,
+    page ? `p.${page.pageNumber}` : `一致 ${deck!.matchedPages}ページ`,
   ].filter(Boolean)
   const badges = page ? pageBadges(page) : []
   return <button type="button" className="result-card" onClick={onClick} aria-label={`${title}の詳細を開く`}>
@@ -300,13 +317,14 @@ function App() {
   const [draft, setDraft] = useState(initial.query)
   const [filters, setFilters] = useState<SearchFilters>(initial.filters)
   const [facetVersion, setFacetVersion] = useState(0)
-  const [pages, setPages] = useState<PageSummary[]>([])
+  const [slides, setSlides] = useState<Results<PageSummary>>(noResults)
+  const [decks, setDecks] = useState<Results<DocumentMatch>>(noResults)
+  const [moreStatus, setMoreStatus] = useState<SearchStatus>('ready')
   const [searchStatus, setSearchStatus] = useState<SearchStatus>('loading')
   const [retry, setRetry] = useState(0)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [gridColumns, setGridColumns] = useState({ expanded: 2, collapsed: 3 })
   const [resultsWidth, setResultsWidth] = useState(0)
-  const [visibleCount, setVisibleCount] = useState(6)
   const [selected, setSelected] = useState(initial.selected)
   const [selectedType, setSelectedType] = useState(initial.selectedType)
   const [activeTransitionName, setActiveTransitionName] = useState(initial.selected ? `${initial.selectedType}-${initial.selected}` : '')
@@ -314,19 +332,43 @@ function App() {
   const [registrationOpen, setRegistrationOpen] = useState(location.pathname === '/register')
   const [notFound, setNotFound] = useState(isNotFoundRoute)
   const triggerRef = useRef<HTMLElement | null>(null)
+  const searchRef = useRef<AbortController | null>(null)
   const scrollRef = useRef({ page: 0, results: 0 })
   const resultScrollRef = useRef<HTMLDivElement>(null)
   const resultsSectionRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
     const controller = new AbortController()
-    void searchPages(query, filters, controller.signal).then((result) => {
+    searchRef.current = controller
+    void Promise.all([
+      searchPages(query, filters, 0, pageSize, controller.signal),
+      searchDocuments(query, filters, 0, pageSize, controller.signal),
+    ]).then(([nextSlides, nextDecks]) => {
       if (controller.signal.aborted) return
-      setPages(result)
+      setSlides(firstResults(nextSlides))
+      setDecks(firstResults(nextDecks))
+      setMoreStatus('ready')
       setSearchStatus('ready')
     }).catch(() => { if (!controller.signal.aborted) setSearchStatus('error') })
     return () => controller.abort()
   }, [query, filters, retry])
+
+  const loadMore = async () => {
+    // A new search aborts this controller, so old results are never appended.
+    const signal = searchRef.current?.signal
+    if (!signal || signal.aborted) return
+    setMoreStatus('loading')
+    try {
+      if (resultType === 'slides') {
+        const next = await searchPages(query, filters, slides.offset, pageSize, signal)
+        if (!signal.aborted) setSlides((current) => append(current, next, (page) => page.id))
+      } else {
+        const next = await searchDocuments(query, filters, decks.offset, pageSize, signal)
+        if (!signal.aborted) setDecks((current) => append(current, next, (deck) => deck.document.id))
+      }
+      if (!signal.aborted) setMoreStatus('ready')
+    } catch { if (!signal.aborted) setMoreStatus('error') }
+  }
 
   const makeUrl = (next: { resultType?: ResultType; query?: string; filters?: SearchFilters } = {}) => {
     const value = { resultType, query, filters, ...next }
@@ -345,7 +387,7 @@ function App() {
       (next.filters !== undefined && !sameFilters(next.filters, filters))
     if (searchChanged) setSearchStatus('loading')
     else if (next.query !== undefined || next.filters) { setSearchStatus('loading'); setRetry((value) => value + 1) }
-    setVisibleCount(6)
+    if (next.resultType && next.resultType !== resultType) setMoreStatus('ready')
     resultScrollRef.current?.scrollTo(0, 0)
     history.replaceState(null, '', makeUrl(next))
   }
@@ -413,11 +455,15 @@ function App() {
   }
   // Edited cards change in place, so the list keeps its order and scroll position.
   const applySavedPage = (saved: Page) => {
-    setPages((current) => current.map((page) => page.id === saved.id ? saved : page))
+    const replace = (page: PageSummary) => page.id === saved.id ? saved : page
+    setSlides((current) => ({ ...current, items: current.items.map(replace) }))
+    setDecks((current) => ({ ...current, items: current.items.map((deck) => ({ ...deck, page: replace(deck.page) })) }))
     setFacetVersion((value) => value + 1)
   }
   const applySavedDocument = (saved: DocumentDetail) => {
-    setPages((current) => current.map((page) => page.documentId === saved.id ? { ...page, document: saved } : page))
+    const replace = (page: PageSummary) => page.documentId === saved.id ? { ...page, document: saved } : page
+    setSlides((current) => ({ ...current, items: current.items.map(replace) }))
+    setDecks((current) => ({ ...current, items: current.items.map((deck) => ({ ...deck, document: deck.document.id === saved.id ? saved : deck.document, page: replace(deck.page) })) }))
     setFacetVersion((value) => value + 1)
   }
   const openRegistration = () => {
@@ -457,15 +503,8 @@ function App() {
     setRetry((value) => value + 1)
   }
 
-  const sortedPages = [...pages].sort((a, b) => a.document.title.localeCompare(b.document.title, 'ja') || a.pageNumber - b.pageNumber)
-  const deckMap = new Map<string, DeckResult>()
-  for (const page of sortedPages) {
-    const deck = deckMap.get(page.documentId) ?? { id: page.documentId, title: page.document.title, pages: [] }
-    deck.pages.push(page)
-    deckMap.set(page.documentId, deck)
-  }
-  const decks = [...deckMap.values()]
-  const results = resultType === 'slides' ? sortedPages : decks
+  const results = resultType === 'slides' ? slides : decks
+  const remaining = results.total - results.offset
   const activeFilters = (Object.entries(filters) as [keyof SearchFilters, string][]).filter(([, value]) => value)
   const maxColumns = resultsWidth ? Math.max(1, Math.min(4, Math.floor((resultsWidth + 23) / 263))) : 4
   const preferredColumns = sidebarCollapsed ? gridColumns.collapsed : gridColumns.expanded
@@ -492,18 +531,19 @@ function App() {
           <section ref={resultsSectionRef} className="results-section" aria-label="検索結果">
             <div className="results-toolbar">
               <div className="result-tabs" role="tablist" aria-label="検索結果の種類">
-                <button type="button" role="tab" aria-selected={resultType === 'slides'} onClick={() => update({ resultType: 'slides' })}>スライド {searchStatus === 'ready' && <span>{sortedPages.length}</span>}</button>
-                <button type="button" role="tab" aria-selected={resultType === 'decks'} onClick={() => update({ resultType: 'decks' })}>発表資料 {searchStatus === 'ready' && <span>{decks.length}</span>}</button>
+                <button type="button" role="tab" aria-selected={resultType === 'slides'} onClick={() => update({ resultType: 'slides' })}>スライド {searchStatus === 'ready' && <span>{slides.total}</span>}</button>
+                <button type="button" role="tab" aria-selected={resultType === 'decks'} onClick={() => update({ resultType: 'decks' })}>発表資料 {searchStatus === 'ready' && <span>{decks.total}</span>}</button>
               </div>
               <div className="results-actions">{maxColumns >= 2 && <div className="column-switch" role="group" aria-label="グリッドの列数">{([2, 3, 4] as const).map((count) => <button key={count} type="button" aria-label={`${count}列表示`} aria-pressed={effectiveColumns === count} disabled={count > maxColumns} onClick={() => setGridColumns((current) => ({ ...current, [sidebarCollapsed ? 'collapsed' : 'expanded']: count }))}>{count}</button>)}</div>}</div>
             </div>
             {activeFilters.length > 0 && <div className="active-row">{activeFilters.map(([key, value]) => <button key={key} type="button" onClick={() => update({ filters: { ...filters, [key]: '' } })}>{filterLabels[key]}: {filterText(key, value)} <span aria-hidden="true">×</span></button>)}<button type="button" className="clear-button" onClick={() => update({ filters: emptyFilters })}>条件を解除</button></div>}
             <div ref={resultScrollRef} className="result-scroll" role="region" aria-label="検索結果の一覧" aria-busy={searchStatus === 'loading'} tabIndex={0}>
-              {searchStatus === 'loading' ? <SearchSkeleton gridStyle={gridStyle} /> : searchStatus === 'error' ? <SearchMessage kind="error" onRetry={() => { setSearchStatus('loading'); setRetry((value) => value + 1) }} /> : results.length ? <>
+              {searchStatus === 'loading' ? <SearchSkeleton gridStyle={gridStyle} /> : searchStatus === 'error' ? <SearchMessage kind="error" onRetry={() => { setSearchStatus('loading'); setRetry((value) => value + 1) }} /> : results.items.length ? <>
                 <div className="result-grid" style={gridStyle}>
-                  {resultType === 'slides' ? sortedPages.slice(0, visibleCount).map((page) => <ResultCard key={page.id} page={page} activeTransitionName={activeTransitionName} onClick={() => open('slide', page.id)} />) : decks.slice(0, visibleCount).map((deck) => <ResultCard key={deck.id} deck={deck} activeTransitionName={activeTransitionName} onClick={() => open('deck', deck.id)} />)}
+                  {resultType === 'slides' ? slides.items.map((page) => <ResultCard key={page.id} page={page} activeTransitionName={activeTransitionName} onClick={() => open('slide', page.id)} />) : decks.items.map((deck) => <ResultCard key={deck.document.id} deck={deck} activeTransitionName={activeTransitionName} onClick={() => open('deck', deck.document.id)} />)}
                 </div>
-                {visibleCount < results.length && <button type="button" className="load-more" onClick={() => setVisibleCount((count) => count + 6)}>さらに表示 · {Math.min(6, results.length - visibleCount)}件</button>}
+                {moreStatus === 'error' && <p className="load-more-error" role="alert">続きを取得できませんでした。もう一度お試しください。</p>}
+                {remaining > 0 && <button type="button" className="load-more" disabled={moreStatus === 'loading'} onClick={() => { void loadMore() }}>{moreStatus === 'loading' ? '読み込み中…' : `さらに表示 · ${Math.min(pageSize, remaining)}件`}</button>}
               </> : <SearchMessage kind="empty" />}
             </div>
           </section>

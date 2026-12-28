@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from functools import lru_cache
 from typing import Literal
 
 SlideRole = Literal[
@@ -22,6 +23,7 @@ _ROLE_PREFIXES: tuple[tuple[SlideRole, str], ...] = (
 )
 
 
+@lru_cache(maxsize=65536)
 def infer_slide_role(heading: str, page_number: int) -> SlideRole | None:
     normalized = unicodedata.normalize("NFKC", heading).strip()
     normalized = re.sub(r"^[・●\s]+", "", normalized)
