@@ -110,7 +110,7 @@ Backendは登録したPDF/PPTXをページ画像とテキストに変換し、�
 
 ## 検索メタデータのAPI
 
-`PageSummary` と `Page` は `slideRole`・`slideRoleCandidate` を、各応答の `document` は `category`・`presentationYear` を持つ。`Page.document` にはさらに `titleConfirmed` と `origin: { "kind": "upload" | "google_drive" }` を含める。項目がない既存データは `null`、`titleConfirmed: false`、`upload` として読む。DriveのIDは応答に含めない。
+`PageSummary` と `Page` は `slideRole`・`slideRoleCandidate` を、各応答の `document` は `category`・`presentationYear` を持つ。`Page.document` にはさらに `titleConfirmed` と `origin: { "kind": "upload" | "google_drive" }` を含める。各応答の `document` は、未確認の項目に限り推定値 `authorCandidates[]`・`categoryCandidate`・`presentationYearCandidate` を持つ。項目がない既存データは `null`、`titleConfirmed: false`、`upload` として読む。DriveのIDは応答に含めない。
 
 ### 絞り込み
 
@@ -121,7 +121,7 @@ Backendは登録したPDF/PPTXをページ画像とテキストに変換し、�
 | `category` | 資料区分に完全一致 |
 | `presentationYear` | 発表年に完全一致 |
 | `slideRole` | 確認済みの役割に完全一致 |
-| `includeRoleCandidates` | `true` の場合、役割が未確認のページは `slideRoleCandidate` でも一致させる。既定は `false` |
+| `includeCandidates` | `true` の場合、作成者・区分・発表年・役割のうち未確認の項目は、推定値でも一致させる。確認値がある項目は確認値だけで判定する。既定は `false` |
 
 ```json
 {
@@ -130,7 +130,7 @@ Backendは登録したPDF/PPTXをページ画像とテキストに変換し、�
     "category": "research_presentation",
     "presentationYear": 2026,
     "slideRole": "method",
-    "includeRoleCandidates": true
+    "includeCandidates": true
   }
 }
 ```
@@ -146,7 +146,7 @@ Backendは登録したPDF/PPTXをページ画像とテキストに変換し、�
 | `categories`, `slideRoles` | 値のコード | 定義順 |
 | `presentationYears` | 西暦年（数値） | 新しい順 |
 
-応答は `items`, `total`, `limit`, `offset` を持つ。`items` は `[{ "value": "論文読み会/2025", "count": 24 }]` の形で、`count` はその値で絞り込んだときのページ数とする。`q` は値への部分一致で、省略時は全候補を返す。`limit`・`offset` の範囲は一覧APIと同じ。未設定値は含めない。候補は現在の検索条件に依存しない。`field=slideRoles` では `includeRoleCandidates=true` を指定すると候補の役割も数える。不明な `field` は `422`。
+応答は `items`, `total`, `limit`, `offset` を持つ。`items` は `[{ "value": "論文読み会/2025", "count": 24, "inferred": 0 }]` の形で、`count` はその値で絞り込んだときのページ数、`inferred` はそのうち推定値だけで一致したページ数とする。`q` は値への部分一致で、省略時は全候補を返す。`limit`・`offset` の範囲は一覧APIと同じ。未設定値は含めない。候補は現在の検索条件に依存しない。`includeCandidates=true` を指定すると、`authors`・`categories`・`presentationYears`・`slideRoles` で推定値も数える。不明な `field` は `422`。
 
 ### 登録と訂正
 

@@ -69,7 +69,7 @@ Embeddingは検索の内部処理に用い、生ベクトルは通常の検索�
 | --- | --- | --- |
 | 出典情報（ファイルや取込元から確定） | `format`, `fileName`, `pageNumber`, 元フォルダ, `origin`, 元ファイル | 利用者は編集しない |
 | 確認値（利用者が入力・確認） | `title`, `authors[]`, `category`, `presentationYear`, `slideRole`, `tags[]` | 訂正APIで編集する |
-| 推定値（抽出・規則・モデル） | `coverHeading`, `creatorCandidate`, `slideRoleCandidate`、今後の日付候補・解析項目 | 利用者が確認値として採用する |
+| 推定値（抽出・規則・モデル） | `coverHeading`, `creatorCandidate`, `authorCandidates[]`, `categoryCandidate`, `presentationYearCandidate`, `slideRoleCandidate`、今後の解析項目 | 利用者が確認値として採用する |
 
 ### タイトルと表紙見出し
 
@@ -84,11 +84,23 @@ Embeddingは検索の内部処理に用い、生ベクトルは通常の検索�
 | 項目 | 意味 | 状態 |
 | --- | --- | --- |
 | `presentationYear` | 発表年。利用者の確認値 | 実装済み |
-| `dateCandidates[]` | `{ value, source }`。`source` は `filename` / `cover`。ファイル名の `YYYYMMDD` など | 追加予定 |
+| `presentationYearCandidate` | 発表年の推定値。`presentationYear` が未設定の場合だけ応答に含める | 実装済み |
 | `registeredAt` | ライブラリへの登録日時 | 追加予定 |
 | `origin.driveModifiedTime` | Drive上の更新日時 | 追加予定 |
 
 4つは別の情報として扱い、互いに代用しない。登録画面ではファイル名の日付から発表年の候補を示し、利用者が選んだ場合だけ `presentationYear` に入れる。
+
+### 作成者・発表年・資料区分の推定
+
+次の規則で推定する。推定値は保存せず応答のたびに計算し（表紙から得た `creatorCandidate` を除く）、確認値の項目へは書き込まない。規則は `backend/app/metadata_inference.py` にまとめる。
+
+| 項目 | 規則 |
+| --- | --- |
+| `authorCandidates[]` | 表紙の「発表者」「作成者」「報告者」「担当」「氏名」「Presenter」などに続く文字列。なければファイル名の括弧内の氏名。所属・学年・日付を除き、複数人を分ける。「最終版」などの語は氏名とみなさない |
+| `presentationYearCandidate` | ファイル名の日付（`20250418`、`2025-04-18`、先頭の `250418`）、親に近いフォルダ名の年（`2025`、`2025年度`、`令和7年度`）、ファイル名の単独の年の順。`ACL2023` のような論文の年、arXiv番号、翌年より先の年は使わない |
+| `categoryCandidate` | 親に近いフォルダ名から順に、「論文読み会」「輪読」「論文紹介」などは `paper_reading`、「学会」「大会」「研究会」「発表会」「卒論」「修論」などは `research_presentation` |
+
+表紙の候補がない登録済み資料は、API起動時に保存済みの全文から補う。
 
 ### 役割とタグ
 

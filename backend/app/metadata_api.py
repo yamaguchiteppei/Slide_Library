@@ -28,6 +28,7 @@ FacetField = Literal[
 class Facet(BaseModel):
     value: str | int
     count: int
+    inferred: int  # How many of the counted pages only have a guessed value.
 
 
 class FacetList(BaseModel):
@@ -59,15 +60,15 @@ def facet_values(
 ) -> set[str | int]:
     document = page.document
     if field == "authors":
-        return set(document.authors)
+        return set(library.effective_authors(document, include_candidates))
     if field == "tags":
         return set(page.tags)
     if field == "folders":
         path = document.folderPath
         return {"/".join(path[:depth]) for depth in range(1, len(path) + 1)}
     value = {
-        "categories": document.category,
-        "presentationYears": document.presentationYear,
+        "categories": library.effective_category(document, include_candidates),
+        "presentationYears": library.effective_year(document, include_candidates),
         "slideRoles": library.effective_role(page, include_candidates),
     }[field]
     return set() if value is None else {value}
@@ -77,14 +78,16 @@ def facet_values(
 def list_facets(
     field: FacetField,
     q: str = "",
-    includeRoleCandidates: bool = False,
+    includeCandidates: bool = False,
     limit: int = Query(50),
     offset: int = Query(0),
 ):
     library.validate_pagination(limit, offset)
     counts: Counter[str | int] = Counter()
+    confirmed: Counter[str | int] = Counter()
     for page in library.visible_pages().values():
-        counts.update(facet_values(page, field, includeRoleCandidates))
+        counts.update(facet_values(page, field, includeCandidates))
+        confirmed.update(facet_values(page, field, False))
 
     needle = normalize(q.strip())
     values = [value for value in counts if needle in normalize(str(value))]
@@ -95,7 +98,10 @@ def list_facets(
     else:
         values.sort(key=lambda value: (normalize(str(value)), value))
     return FacetList(
-        items=[Facet(value=v, count=counts[v]) for v in values[offset:offset + limit]],
+        items=[
+            Facet(value=v, count=counts[v], inferred=counts[v] - confirmed[v])
+            for v in values[offset:offset + limit]
+        ],
         total=len(values), limit=limit, offset=offset,
     )
 

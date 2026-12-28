@@ -43,6 +43,11 @@ from app.importer import (
 )
 from app.limits import MAX_FILE_SIZE
 from app.metadata import DocumentCategory, PresentationYear
+from app.metadata_inference import (
+    creator_names,
+    infer_category,
+    infer_presentation_year,
+)
 from app.role_inference import SlideRole, infer_slide_role
 
 router = APIRouter(prefix="/api", tags=["Slide Library"])
@@ -75,6 +80,10 @@ class DocumentSummary(BaseModel):
     folderPath: list[str]
     category: DocumentCategory | None = None
     presentationYear: PresentationYear | None = None
+    # Guesses, present only while the confirmed value above is missing.
+    authorCandidates: list[str] = Field(default_factory=list)
+    categoryCandidate: DocumentCategory | None = None
+    presentationYearCandidate: PresentationYear | None = None
 
 
 class DocumentOrigin(BaseModel):
@@ -136,7 +145,7 @@ class SearchFilters(BaseModel):
     category: DocumentCategory | None = None
     presentationYear: int | None = None
     slideRole: SlideRole | None = None
-    includeRoleCandidates: bool = False
+    includeCandidates: bool = False
 
 
 class SearchRequest(BaseModel):
@@ -203,6 +212,45 @@ def effective_role(page: Page, include_candidate: bool) -> SlideRole | None:
     return page.slideRole
 
 
+def effective_authors(document: DocumentSummary, include_candidates: bool) -> list[str]:
+    if not document.authors and include_candidates:
+        return document.authorCandidates
+    return document.authors
+
+
+def effective_category(document: DocumentSummary, include_candidate: bool):
+    if document.category is None and include_candidate:
+        return document.categoryCandidate
+    return document.category
+
+
+def effective_year(document: DocumentSummary, include_candidate: bool) -> int | None:
+    if document.presentationYear is None and include_candidate:
+        return document.presentationYearCandidate
+    return document.presentationYear
+
+
+def author_candidates(candidate: str | None, filename: str) -> list[str]:
+    names = creator_names(candidate) if candidate else ()
+    return list(names or creator_names(extract_creator_from_filename(filename) or ""))
+
+
+def with_candidates(detail: DocumentDetail) -> DocumentDetail:
+    folders = tuple(detail.folderPath)
+    return detail.model_copy(update={
+        "authorCandidates": [] if detail.authors else author_candidates(
+            detail.creatorCandidate, detail.fileName
+        ),
+        "categoryCandidate": (
+            infer_category(folders) if detail.category is None else None
+        ),
+        "presentationYearCandidate": (
+            infer_presentation_year(detail.fileName, folders)
+            if detail.presentationYear is None else None
+        ),
+    })
+
+
 def document_detail(
     document: dict, snapshot: DocumentDetail | None = None
 ) -> DocumentDetail:
@@ -217,7 +265,7 @@ def document_detail(
                              "creatorCandidateSource"})
     }
     stored["origin"] = {"kind": document.get("origin", {}).get("kind", "upload")}
-    return DocumentDetail.model_validate(stored)
+    return with_candidates(DocumentDetail.model_validate(stored))
 
 
 def visible_page(page_id: str) -> Page | None:
@@ -313,6 +361,8 @@ def search_documents(request: SearchRequest):
 
 def matching_pages(request: SearchRequest) -> list[Page]:
     matched = []
+    filters = request.filters
+    include = filters.includeCandidates
     terms = page_text.normalize(request.query).split()
     text_hits = {
         term: page_text.pages_containing(text_database(), term) for term in terms
@@ -335,20 +385,19 @@ def matching_pages(request: SearchRequest) -> list[Page]:
                 continue
 
         if request.filters.author is not None:
-            if request.filters.author not in doc.authors:
+            if request.filters.author not in effective_authors(doc, include):
                 continue
 
-        filters = request.filters
-        if filters.category is not None and filters.category != doc.category:
-            continue
+        if filters.category is not None:
+            if filters.category != effective_category(doc, include):
+                continue
 
         if filters.presentationYear is not None:
-            if filters.presentationYear != doc.presentationYear:
+            if filters.presentationYear != effective_year(doc, include):
                 continue
 
         if filters.slideRole is not None:
-            role = effective_role(page, filters.includeRoleCandidates)
-            if filters.slideRole != role:
+            if filters.slideRole != effective_role(page, include):
                 continue
 
         if request.filters.folderPath is not None:
@@ -406,6 +455,9 @@ def get_page(pageId: str):
                     "coverHeading": cover_heading or None,
                     "creatorCandidate": creator_candidate,
                     "creatorCandidateSource": creator_source,
+                    "authorCandidates": [] if confirmed else author_candidates(
+                        creator_candidate, page.document.fileName
+                    ),
                 }
             )
         }
@@ -807,6 +859,35 @@ def documents_without_text() -> list[str]:
         page.documentId for page_id, page in visible_pages().items()
         if page_id not in stored
     })
+
+
+def infer_missing_creators() -> None:
+    """Look for creators on the covers of documents registered without one."""
+    def is_missing(document: dict) -> bool:
+        return (
+            document.get("status") == "ready"
+            and not document.get("authors") and not document.get("creatorCandidate")
+        )
+
+    missing = {key for key, value in read_documents().items() if is_missing(value)}
+    covers = {
+        page.id: page.documentId for page in read_pages().values()
+        if page.documentId in missing and page.pageNumber == 1
+    }
+    found = {}
+    for page_id, text in page_text.texts_of(text_database(), covers).items():
+        candidate = extract_creator_from_cover(text)
+        if candidate and creator_names(candidate):
+            found[covers[page_id]] = candidate
+    if not found:
+        return
+    with DOCUMENTS_LOCK, metadata_file_lock():
+        documents = read_documents()
+        for document_id, candidate in found.items():
+            if is_missing(documents.get(document_id, {})):
+                documents[document_id]["creatorCandidate"] = candidate
+                documents[document_id]["creatorCandidateSource"] = "cover"
+        write_documents(documents)
 
 
 def backfill_document_text(document_id: str) -> None:
